@@ -1,0 +1,14 @@
+# 系统文件
+.DS_Store
+
+# 编辑器
+.vscode/
+.idea/
+
+# 各端构建产物（子工程 .gitignore 为主，此处兜底）
+node_modules/
+dist/
+build/
+.build/
+.gradle/
+local.properties

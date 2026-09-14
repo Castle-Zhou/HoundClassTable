@@ -1,0 +1,61 @@
+// 高中固定课表示例：单双周轮换
+// 与 docs/format.md 示例一内容一致
+{
+  "formatVersion": 1,
+
+  "meta": {
+    "name": "高二（3）班 秋季课表",
+    // 2025-09-01 是周一，第 1 周从这一天开始
+    "semesterStart": "2025-09-01",
+  },
+
+  "timeSlots": [
+    { "name": "第1节", "start": "08:00", "end": "08:45" },
+    { "name": "第2节", "start": "08:55", "end": "09:40" },
+    { "name": "第3节", "start": "10:00", "end": "10:45" },
+    { "name": "第4节", "start": "10:55", "end": "11:40" },
+    { "name": "第5节", "start": "14:00", "end": "14:45" },
+    { "name": "第6节", "start": "14:55", "end": "15:40" },
+    { "name": "第7节", "start": "15:55", "end": "16:40" },
+  ],
+
+  "subjects": {
+    "chinese":   { "name": "语文", "color": "#C0392B", "teacher": "张老师" },
+    "math":      { "name": "数学", "color": "#2980B9" },
+    "english":   { "name": "英语", "color": "#27AE60" },
+    "physics":   { "name": "物理", "color": "#8E44AD" },
+    "chemistry": { "name": "化学", "color": "#D35400" },
+    "pe":        { "name": "体育", "color": "#16A085" },
+  },
+
+  "grid": {
+    "mon": [
+      /* 第1节 */ [ { "weeks": "1-20", "subject": "chinese" } ],
+      /* 第2节 */ [ { "weeks": "1-20", "subject": "math" } ],
+      /* 第3节：单周物理、双周化学 */
+      [
+        { "weeks": "1-20", "weekParity": "odd",  "subject": "physics" },
+        { "weeks": "1-20", "weekParity": "even", "subject": "chemistry" },
+      ],
+      /* 第4节 */ [],
+      /* 第5节 */ [ { "weeks": "1-20", "subject": "english" } ],
+      /* 第6节：单周体育、双周物理 */
+      [
+        { "weeks": "1-20", "weekParity": "odd",  "subject": "pe" },
+        { "weeks": "1-20", "weekParity": "even", "subject": "physics" },
+      ],
+      /* 第7节 */ [],
+    ],
+    "tue": [
+      [ { "weeks": "1-20", "subject": "math" } ],
+      [ { "weeks": "1-20", "subject": "chinese" } ],
+      [ { "weeks": "1-20", "subject": "english" } ],
+      [],
+      [ { "weeks": "1-20", "subject": "chemistry" } ],
+      [],
+      [],
+    ],
+    // 其余工作日从略（本示例中 wed-fri 全天为空）
+    // 周末不出现 = 全天空
+  }
+}

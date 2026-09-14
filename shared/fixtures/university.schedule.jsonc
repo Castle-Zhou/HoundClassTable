@@ -1,0 +1,54 @@
+// 大学周次范围课表示例：前 8 周 / 后 8 周不同课 + 教室
+// 与 docs/format.md 示例二内容一致
+{
+  "formatVersion": 1,
+
+  "meta": {
+    "name": "2025 秋季学期 · 计算机一班",
+    // 本学期 2025-09-08（周一）开始
+    "semesterStart": "2025-09-08",
+  },
+
+  "timeSlots": [
+    { "name": "第1节", "start": "08:30", "end": "09:15" },
+    { "name": "第2节", "start": "09:25", "end": "10:10" },
+    { "name": "第3节", "start": "10:30", "end": "11:15" },
+    { "name": "第4节", "start": "11:25", "end": "12:10" },
+    { "name": "第5节", "start": "14:00", "end": "14:45" },
+    { "name": "第6节", "start": "14:55", "end": "15:40" },
+  ],
+
+  "subjects": {
+    // 科目可以带默认教室，规则里的 location 会覆盖它
+    "calculus":    { "name": "高等数学",   "color": "#4A90D9", "teacher": "王教授", "location": "A-101" },
+    "programming": { "name": "程序设计基础", "color": "#50A14F", "teacher": "李老师" },
+    "english":     { "name": "大学英语",   "color": "#E5C07B", "teacher": "Smith" },
+    "physics":     { "name": "大学物理",   "color": "#C678DD" },
+  },
+
+  "grid": {
+    "mon": [
+      /* 第1节：1-8 周高数，9-16 周换成程序设计 */
+      [
+        { "weeks": "1-8",  "subject": "calculus" },
+        { "weeks": "9-16", "subject": "programming", "location": "B-203" },
+      ],
+      /* 第2节 */ [],
+      /* 第3节：仅单周有大学英语 */
+      [ { "weeks": "1-16", "weekParity": "odd", "subject": "english", "location": "C-305" } ],
+      /* 第4节 */ [],
+      /* 第5节：只在第 3-6 周和第 10 周 */
+      [ { "weeks": "3-6,10", "subject": "physics" } ],
+      /* 第6节 */ [],
+    ],
+    "wed": [
+      [],
+      /* 第2节：第 9 周起加开高数 */
+      [ { "weeks": "9-16", "subject": "calculus", "location": "A-102" } ],
+      [],
+      [],
+      [],
+      [],
+    ],
+  }
+}

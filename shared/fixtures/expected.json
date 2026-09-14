@@ -1,0 +1,27 @@
+{
+  "cases": [
+    { "file": "high-school.schedule.jsonc", "at": "2025-09-01T07:30:00+08:00", "comment": "课前：当前为空，下一课第1节语文", "expect": { "week": 1, "current": null, "next": { "slot": 1, "subject": "chinese", "location": null } } },
+    { "file": "high-school.schedule.jsonc", "at": "2025-09-01T08:25:00+08:00", "comment": "课中：第1节语文，下一课第2节数学", "expect": { "week": 1, "current": { "slot": 1, "subject": "chinese", "location": null }, "next": { "slot": 2, "subject": "math", "location": null } } },
+    { "file": "high-school.schedule.jsonc", "at": "2025-09-01T08:50:00+08:00", "comment": "课间：第1、2节之间", "expect": { "week": 1, "current": null, "next": { "slot": 2, "subject": "math", "location": null } } },
+    { "file": "high-school.schedule.jsonc", "at": "2025-09-01T10:20:00+08:00", "comment": "单周：第3节物理（第4节空，下一课跳到第5节）", "expect": { "week": 1, "current": { "slot": 3, "subject": "physics", "location": null }, "next": { "slot": 5, "subject": "english", "location": null } } },
+    { "file": "high-school.schedule.jsonc", "at": "2025-09-08T10:20:00+08:00", "comment": "双周：第3节化学", "expect": { "week": 2, "current": { "slot": 3, "subject": "chemistry", "location": null }, "next": { "slot": 5, "subject": "english", "location": null } } },
+    { "file": "high-school.schedule.jsonc", "at": "2025-09-01T12:00:00+08:00", "comment": "午休：上午课后、下午课前", "expect": { "week": 1, "current": null, "next": { "slot": 5, "subject": "english", "location": null } } },
+    { "file": "high-school.schedule.jsonc", "at": "2025-09-01T15:00:00+08:00", "comment": "单周第6节体育；第7节空，下一课为 null（不跨天）", "expect": { "week": 1, "current": { "slot": 6, "subject": "pe", "location": null }, "next": null } },
+    { "file": "high-school.schedule.jsonc", "at": "2025-09-01T17:00:00+08:00", "comment": "放学后：当前与下一课均为 null", "expect": { "week": 1, "current": null, "next": null } },
+    { "file": "high-school.schedule.jsonc", "at": "2025-09-06T10:20:00+08:00", "comment": "周末：周六无课", "expect": { "week": 1, "current": null, "next": null } },
+    { "file": "high-school.schedule.jsonc", "at": "2025-08-25T08:25:00+08:00", "comment": "早于 semesterStart：按第 1 周处理", "expect": { "week": 1, "current": { "slot": 1, "subject": "chinese", "location": null }, "next": { "slot": 2, "subject": "math", "location": null } } },
+
+    { "file": "university.schedule.jsonc", "at": "2025-09-08T08:00:00+08:00", "comment": "课前：下一课第1节高数，教室取科目默认 A-101", "expect": { "week": 1, "current": null, "next": { "slot": 1, "subject": "calculus", "location": "A-101" } } },
+    { "file": "university.schedule.jsonc", "at": "2025-09-08T08:45:00+08:00", "comment": "课中：第1节高数；单周第3节大学英语", "expect": { "week": 1, "current": { "slot": 1, "subject": "calculus", "location": "A-101" }, "next": { "slot": 3, "subject": "english", "location": "C-305" } } },
+    { "file": "university.schedule.jsonc", "at": "2025-09-08T09:20:00+08:00", "comment": "课间：第1、2节之间（第2节空，下一课跳到第3节）", "expect": { "week": 1, "current": null, "next": { "slot": 3, "subject": "english", "location": "C-305" } } },
+    { "file": "university.schedule.jsonc", "at": "2025-09-15T10:45:00+08:00", "comment": "双周：第3节大学英语本周无课，后面也没课", "expect": { "week": 2, "current": null, "next": null } },
+    { "file": "university.schedule.jsonc", "at": "2025-10-27T08:45:00+08:00", "comment": "周次边界：第8周仍是高数（1-8 区间含端点）", "expect": { "week": 8, "current": { "slot": 1, "subject": "calculus", "location": "A-101" }, "next": null } },
+    { "file": "university.schedule.jsonc", "at": "2025-11-03T08:45:00+08:00", "comment": "周次边界：第9周换成程序设计，规则 location 覆盖", "expect": { "week": 9, "current": { "slot": 1, "subject": "programming", "location": "B-203" }, "next": { "slot": 3, "subject": "english", "location": "C-305" } } },
+    { "file": "university.schedule.jsonc", "at": "2025-09-22T14:15:00+08:00", "comment": "第3周：第5节大学物理（weeks \"3-6,10\"），无教室", "expect": { "week": 3, "current": { "slot": 5, "subject": "physics", "location": null }, "next": null } },
+    { "file": "university.schedule.jsonc", "at": "2025-11-10T14:15:00+08:00", "comment": "第10周：大学物理再次出现（weeks 逗号列表）", "expect": { "week": 10, "current": { "slot": 5, "subject": "physics", "location": null }, "next": null } },
+    { "file": "university.schedule.jsonc", "at": "2025-10-29T09:40:00+08:00", "comment": "周三第8周：第2节加课尚未开始，全天无课", "expect": { "week": 8, "current": null, "next": null } },
+    { "file": "university.schedule.jsonc", "at": "2025-11-05T09:40:00+08:00", "comment": "周三第9周：第2节加开高数，教室 A-102", "expect": { "week": 9, "current": { "slot": 2, "subject": "calculus", "location": "A-102" }, "next": null } },
+    { "file": "university.schedule.jsonc", "at": "2025-09-13T10:00:00+08:00", "comment": "周末：周六无课", "expect": { "week": 1, "current": null, "next": null } },
+    { "file": "university.schedule.jsonc", "at": "2025-09-08T16:00:00+08:00", "comment": "放学后：当前与下一课均为 null", "expect": { "week": 1, "current": null, "next": null } }
+  ]
+}
