@@ -8,6 +8,7 @@ struct MenuBarContent: View {
     @ObservedObject var model: AppModel
     @ObservedObject var bar: BarPanelController
     let mainWindow: MainWindowController
+    @ObservedObject var webService: WebServiceController
 
     var body: some View {
         Section("今天 · 第 \(model.now?.week ?? 1) 周") {
@@ -33,6 +34,13 @@ struct MenuBarContent: View {
         Button("显示主窗口") {
             mainWindow.show()
         }
+        Button("在浏览器中打开课表") {
+            if let url = webService.browserURL {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        .disabled(!webService.isRunning)
+        Text(webStatus)
         Button(bar.isVisible ? "隐藏悬浮 Bar" : "显示悬浮 Bar") {
             bar.toggle()
         }
@@ -47,6 +55,20 @@ struct MenuBarContent: View {
 
         Button("退出 HoundClassTable") {
             NSApplication.shared.terminate(nil)
+        }
+    }
+
+    /// Web 服务状态行：运行中显示端口，失败显示原因，其余为过渡状态。
+    private var webStatus: String {
+        switch webService.state {
+        case .running(let port):
+            return "Web 服务：运行中（\(port)）"
+        case .failed(let reason):
+            return "Web 服务不可用：\(reason)"
+        case .starting:
+            return "Web 服务：启动中…"
+        case .idle:
+            return "Web 服务：已停止"
         }
     }
 

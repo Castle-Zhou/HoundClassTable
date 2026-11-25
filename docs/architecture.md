@@ -35,7 +35,7 @@ flowchart TB
         macMenu[菜单栏<br>MenuBarExtra]
         macWidget[WidgetKit 小组件<br>App Group 共享文件]
         macCli[houndctl<br>CLI helper]
-        macServer[内嵌 Web 服务<br>FlyingFox · 只读 REST]
+        macServer[内嵌 Web 服务<br>Network.framework · 只读 REST]
         macSync[WebDAV 同步<br>URLSession]
     end
 
@@ -104,7 +104,7 @@ android/          Android Kotlin 工程
 - **菜单栏**：MenuBarExtra。
 - **WidgetKit 小组件**：通过 App Group 共享课表文件。
 - **CLI**：`houndctl` helper，输出当前/下一节课的 JSON。
-- **内嵌 Web 服务**：FlyingFox。托管 `shared/web` 构建产物，提供只读 REST：`GET /api/schedule`、`GET /api/now`。
+- **内嵌 Web 服务**：`HoundWeb` 库（Network.framework `NWListener`）固定监听 `127.0.0.1:8787`，托管 `shared/web` 构建产物，提供只读 REST：`GET /api/schedule`、`GET /api/now`、`GET /api/health`；无鉴权，契约见 [`api.md`](api.md)。App 层 `WebServiceController` 实现数据源并在退出时停服。
 - **WebDAV 同步**：URLSession。
 
 ### Windows / Linux（desktop/）
@@ -115,7 +115,7 @@ Qt6 + C++，分层结构：
 - **app**：GUI 编辑器 + Bar（无边框置顶窗口）+ QSystemTrayIcon 托盘。
 - **大屏模式**：`app --kiosk`，全屏、只读、触屏友好大字号、定时刷新。面向教室大屏。
 - **cli**：`houndctl` 二进制，契约与 mac 版一致。
-- **server**：QHttpServer 内嵌，只读 REST 契约与 mac 一致（`GET /api/schedule`、`GET /api/now`）。
+- **server**：QHttpServer 内嵌，只读 REST 契约见 [`api.md`](api.md)（`GET /api/schedule`、`GET /api/now`、`GET /api/health`），行为与 mac 一致。
 - **WebDAV 同步**：QNetworkAccessManager。
 - **Linux Bar 注意**：需分别处理 X11 / Wayland 的窗口置顶差异。
 
@@ -133,7 +133,7 @@ Kotlin：
 - Vite + vanilla TS，无框架，**只读**前端。
 - 功能：课表网格、当前课高亮、教室/教师展示。
 - 构建产物被 mac 端和 desktop 端的内嵌服务托管。
-- 数据来源是各端内嵌服务的只读 REST，与原生端走同一套契约。
+- 数据来源是各端内嵌服务的只读 REST，与原生端走同一套契约（见 [`api.md`](api.md)）；接口不可用时回退内置示例课表。
 
 ### shared/fixtures（shared/fixtures/）
 
@@ -148,14 +148,15 @@ Kotlin：
 - `shared/fixtures`：两份示例课表 + `expected.json`（31 个 case）+ 非法跨大课间负向语料。
 - 四端最小内核：JSONC 解析、时间表解析、按天选择时间表、周次计算、当前课/下一课/当前休息/连堂覆盖求值；fixtures 31 个 case，四端均通过 31/31。
 - `mac/` 只读展示 + 编辑器：默认路径与首次启动示例、文件/目录监听与防抖重载、课表网格（连堂合并渲染）、当前课高亮、周次导航、菜单栏今日课程、置顶悬浮 Bar；支持格子规则编辑、科目管理、时间表时间轴编辑、按星期设置时间表规则、快速排课、连堂 span 校验、规范化 JSONC 保存与外部修改冲突检测。
+- `mac/` 内嵌只读 Web 服务：`HoundWeb` 监听 `127.0.0.1:8787`，提供 `GET /api/schedule`、`GET /api/now`、`GET /api/health`，托管 `shared/web/dist` 静态资源；菜单栏可打开浏览器视图，App 退出时停服。契约见 [`api.md`](api.md)。
 - `desktop/`：core 静态库、占位 GUI、`houndctl` CLI（支持 `--layout`）、CTest。
 - `android/`：`:core` 内核、Compose 占位页。
-- `shared/web/`：Vite + TS 只读课表页（本地 mock 数据），支持 break 状态展示。
+- `shared/web/`：Vite + TS 只读课表页，优先请求内嵌服务 `/api/schedule`，失败回退示例数据；支持 break 状态展示。
 
 [todo]：
 
-- [todo] mac/：WidgetKit 小组件、内嵌 Web 服务、WebDAV 同步。
+- [todo] mac/：WidgetKit 小组件、WebDAV 同步。
 - [todo] desktop/：GUI 编辑器、Bar、`--kiosk` 大屏模式、内嵌 Web 服务、WebDAV 同步；Linux X11/Wayland 置顶适配。
 - [todo] android/：编辑能力、Glance 小组件、WebDAV 同步。
-- [todo] shared/web/：对接内嵌服务的只读 REST 契约。
+- [todo] shared/web/：Qt 端内嵌服务对接（mac 端已可提供实时数据）。
 - [todo] 各端首次启动、监听、原子写入的运行时契约统一（见 `docs/runtime.md`）。

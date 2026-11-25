@@ -8,9 +8,13 @@ let package = Package(
         .target(
             name: "HoundCore"
         ),
+        .target(
+            name: "HoundWeb",
+            dependencies: ["HoundCore"]
+        ),
         .executableTarget(
             name: "HoundClassTable",
-            dependencies: ["HoundCore"],
+            dependencies: ["HoundCore", "HoundWeb"],
             resources: [.process("Resources")]
         ),
         .executableTarget(
@@ -20,6 +24,10 @@ let package = Package(
         .testTarget(
             name: "HoundCoreTests",
             dependencies: ["HoundCore"]
+        ),
+        .testTarget(
+            name: "HoundWebTests",
+            dependencies: ["HoundWeb", "HoundCore"]
         ),
     ]
 )

@@ -52,9 +52,19 @@ macOS App 已实现：
 
 ## 内嵌 Web 服务
 
-- 仅监听回环地址，端口可配置，默认 8787。[todo]
-- 提供 `GET /api/schedule` 与 `GET /api/now`，只读。[todo]
-- 静态资源来自 `shared/web` 的构建产物。[todo]
+macOS App 已实现（`HoundWeb` 库 + App 层 `WebServiceController`），API 契约见 [`api.md`](api.md)。
+
+- 固定监听 `127.0.0.1:8787`（仅回环），无鉴权、只读。端口被占用时只报错并在菜单栏显示原因，不自动换端口，不影响 App 其他功能。
+- 提供 `GET /api/schedule`、`GET /api/now`、`GET /api/health`；其他方法返回 405。
+- 每次请求读取当前内存课表，App 内保存或外部改动重载后无需重启服务。
+- 静态资源来自 `shared/web` 的构建产物（Vite `dist`），按以下顺序取第一个包含 `index.html` 的目录：
+  1. 环境变量 `HOUNDCLASSTABLE_WEB_ROOT`；
+  2. App bundle 中的 `web` 资源（为后续打包预留，当前 target 未包含）；
+  3. 当前工作目录下的 `shared/web/dist`、`../shared/web/dist`；
+  4. 基于源码路径 `#filePath` 上溯到仓库根的 `shared/web/dist`（仅开发期回退）。
+- 都找不到时服务仍启动，静态路径返回 404，API 不受影响。
+- 菜单栏提供「在浏览器中打开课表」，并显示运行中端口或失败原因。
+- App 退出时（`NSApplication.willTerminateNotification`）停止服务并释放端口。
 
 ## App Group 与小组件
 

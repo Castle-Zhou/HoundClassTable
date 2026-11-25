@@ -14,7 +14,8 @@ const DAY_LABELS: Record<DayKey, string> = {
 /** 表格列顺序：周一 .. 周日。 */
 const WEEK_DAYS: DayKey[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
-/** 数据源：暂时写死用 public/ 下的 mock fixture，REST 对接留待后续迭代。 */
+/** 内嵌 Web 服务的课表接口（标准 JSON）；App 未运行时回退到构建产物内的示例数据。 */
+const API_URL = "/api/schedule";
 const MOCK_URL = "/university.schedule.jsonc";
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
@@ -24,7 +25,33 @@ function el(tag: string, className?: string, text?: string): HTMLElement {
   return e;
 }
 
-function render(schedule: Schedule, now: Date): void {
+function describeError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * 加载课表：优先请求本机 App 的 `/api/schedule`，成功即视为实时数据；
+ * 网络错误、非 2xx 或响应无法解析时回退到 `/university.schedule.jsonc`（JSONC 示例）。
+ */
+export async function loadSchedule(): Promise<{ schedule: Schedule; live: boolean }> {
+  try {
+    const res = await fetch(API_URL);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return { schedule: parseSchedule(await res.text()), live: true };
+  } catch (apiErr) {
+    try {
+      const res = await fetch(MOCK_URL);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return { schedule: parseSchedule(await res.text()), live: false };
+    } catch (mockErr) {
+      throw new Error(
+        `实时接口不可用（${describeError(apiErr)}），示例数据也加载失败（${describeError(mockErr)}）`,
+      );
+    }
+  }
+}
+
+function render(schedule: Schedule, now: Date, live: boolean): void {
   const app = document.getElementById("app");
   if (!app) return;
   app.textContent = "";
@@ -34,9 +61,16 @@ function render(schedule: Schedule, now: Date): void {
   const todayKey = DAY_KEYS[now.getDay()];
 
   const header = el("header", "header");
+  const sourceBadge = el(
+    "span",
+    live ? "source-badge live" : "source-badge mock",
+    live ? "实时数据" : "示例数据",
+  );
+  sourceBadge.title = live ? "来自本机 HoundClassTable 服务" : "未连接本机服务，展示内置示例课表";
   header.append(
     el("h1", "title", schedule.meta.name),
     el("span", "week-badge", `第 ${week} 周`),
+    sourceBadge,
   );
   if (currentBreak) header.append(el("span", "break-badge", `${currentBreak.name}中`));
   app.append(header);
@@ -103,12 +137,10 @@ async function main(): Promise<void> {
   const app = document.getElementById("app");
   if (!app) return;
   try {
-    const res = await fetch(MOCK_URL);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const schedule = parseSchedule(await res.text());
-    render(schedule, new Date());
+    const { schedule, live } = await loadSchedule();
+    render(schedule, new Date(), live);
   } catch (err) {
-    app.textContent = `课表加载失败：${err instanceof Error ? err.message : String(err)}`;
+    app.textContent = `课表加载失败：${describeError(err)}`;
   }
 }
 
