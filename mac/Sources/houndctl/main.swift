@@ -4,7 +4,8 @@ import HoundCore
 // houndctl — 课表命令行工具
 //
 // 用法：
-//   houndctl now <schedule.jsonc> [--at <ISO时间>]
+//   houndctl now [schedule.jsonc] [--at <ISO时间>]
+// 省略文件路径时按 HOUNDCLASSTABLE_FILE > 平台默认路径解析。
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("houndctl: \(message)\n".utf8))
@@ -14,7 +15,7 @@ func fail(_ message: String) -> Never {
 let args = Array(CommandLine.arguments.dropFirst())
 
 guard let command = args.first else {
-    fail("用法: houndctl now <schedule.jsonc> [--at <ISO时间>]")
+    fail("用法: houndctl now [schedule.jsonc] [--at <ISO时间>]")
 }
 
 switch command {
@@ -28,13 +29,13 @@ case "now":
         atString = rest[flagIndex + 1]
         rest.removeSubrange(flagIndex ... flagIndex + 1)
     }
-    guard rest.count == 1 else {
-        fail("用法: houndctl now <schedule.jsonc> [--at <ISO时间>]")
+    guard rest.count <= 1 else {
+        fail("用法: houndctl now [schedule.jsonc] [--at <ISO时间>]")
     }
 
-    let path = rest[0]
-    guard let text = try? String(contentsOfFile: path, encoding: .utf8) else {
-        fail("无法读取文件: \(path)")
+    let url = resolveScheduleURL(explicit: rest.first)
+    guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+        fail("无法读取文件: \(url.path)")
     }
 
     let schedule: Schedule

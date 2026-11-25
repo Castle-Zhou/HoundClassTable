@@ -55,7 +55,7 @@ public struct ScheduleInstant: Equatable {
     var minuteOfDay: Int { hour * 60 + minute }
 
     /// grid 的星期 key（"mon"..."sun"）。
-    var weekdayKey: String {
+    public var weekdayKey: String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let date = calendar.date(from: DateComponents(year: year, month: month, day: day))!
@@ -132,53 +132,60 @@ public func weekNumber(at instant: ScheduleInstant, semesterStart: String) -> In
     return max(1, days / 7 + 1)
 }
 
+/// 解析 "HH:MM" 为自午夜起的分钟数；格式非法时返回 nil。
+public func minutesOfDay(_ hhmm: String) -> Int? {
+    let parts = hhmm.split(separator: ":")
+    guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]) else { return nil }
+    return h * 60 + m
+}
+
+/// 单双周过滤：odd/even 分别匹配奇数/偶数周，其他值（含 nil）不限制。
+public func parityMatches(_ parity: String?, week: Int) -> Bool {
+    switch parity {
+    case "odd": return week % 2 == 1
+    case "even": return week % 2 == 0
+    default: return true
+    }
+}
+
+/// 取某星期某节次在第 `week` 周命中的课。
+/// 格子内规则按序取第一条命中；subject 不在字典中按无命中处理。
+public func classEntry(schedule: Schedule, dayKey: String, slotIndex: Int, week: Int) -> ClassEntry? {
+    let cells = schedule.grid[dayKey] ?? []
+    guard slotIndex < cells.count else { return nil }
+    for rule in cells[slotIndex] {
+        guard parseWeeks(rule.weeks).contains(where: { $0.contains(week) }),
+              parityMatches(rule.weekParity, week: week),
+              let subject = schedule.subjects[rule.subject] else { continue }
+        return ClassEntry(slot: slotIndex + 1, subject: rule.subject,
+                          location: rule.location ?? subject.location)
+    }
+    return nil
+}
+
 /// 按 docs/format.md 的判定语义求值某时刻的周次、当前课、下一课：
 /// 起点闭终点开、规则按序取第一条命中、下一课不跨天、location 覆盖链。
 public func currentAndNext(schedule: Schedule, at instant: ScheduleInstant) -> NowResult {
     let week = weekNumber(at: instant, semesterStart: schedule.meta.semesterStart)
-    let cells = schedule.grid[instant.weekdayKey] ?? []
     let t = instant.minuteOfDay
-
-    func minutes(_ hhmm: String) -> Int {
-        let parts = hhmm.split(separator: ":")
-        guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]) else { return -1 }
-        return h * 60 + m
-    }
-
-    // 格子内逐条取第一条命中规则；subject 不在字典中为文件错误，此处按无命中处理
-    func entry(slotIndex: Int) -> ClassEntry? {
-        guard slotIndex < cells.count else { return nil }
-        for rule in cells[slotIndex] {
-            guard parseWeeks(rule.weeks).contains(where: { $0.contains(week) }),
-                  parityMatches(rule.weekParity, week: week),
-                  schedule.subjects[rule.subject] != nil else { continue }
-            let location = rule.location ?? schedule.subjects[rule.subject]?.location
-            return ClassEntry(slot: slotIndex + 1, subject: rule.subject, location: location)
-        }
-        return nil
-    }
-
-    func parityMatches(_ parity: String?, week: Int) -> Bool {
-        switch parity {
-        case "odd": return week % 2 == 1
-        case "even": return week % 2 == 0
-        default: return true
-        }
-    }
 
     // 当前节次：start <= t < end（起点闭、终点开）
     var current: ClassEntry?
     for (i, slot) in schedule.timeSlots.enumerated() {
-        if minutes(slot.start) <= t, t < minutes(slot.end) {
-            current = entry(slotIndex: i)
+        guard let start = minutesOfDay(slot.start), let end = minutesOfDay(slot.end) else { continue }
+        if start <= t, t < end {
+            current = classEntry(schedule: schedule, dayKey: instant.weekdayKey,
+                                 slotIndex: i, week: week)
             break
         }
     }
 
     // 下一课：今天当前时刻之后（start > t 自动排除当前节次）第一个有命中规则的格子，不跨天
     var next: ClassEntry?
-    for (i, slot) in schedule.timeSlots.enumerated() where minutes(slot.start) > t {
-        if let hit = entry(slotIndex: i) {
+    for (i, slot) in schedule.timeSlots.enumerated() {
+        guard let start = minutesOfDay(slot.start), start > t else { continue }
+        if let hit = classEntry(schedule: schedule, dayKey: instant.weekdayKey,
+                                slotIndex: i, week: week) {
             next = hit
             break
         }

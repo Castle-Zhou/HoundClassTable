@@ -142,12 +142,20 @@ Kotlin：
 
 ## 实施状态
 
-代码尚未开始编写，以下均为 [todo]：
+已实现：
 
-- [todo] docs/format.md 已定稿（本文档与 fixtures 之外的首个交付物）。
-- [todo] shared/fixtures：示例课表与 expected.json（本次随文档一并落地）。
-- [todo] mac/：SwiftUI App 及全部子组件（GUI、Bar、菜单栏、Widget、CLI、Web 服务、WebDAV 同步）。
-- [todo] desktop/：core 静态库、app（含 --kiosk 大屏模式）、cli、server、WebDAV 同步；Linux X11/Wayland 置顶适配。
-- [todo] android/：Compose UI、Glance 小组件、JSONC 解析、WebDAV 同步。
-- [todo] shared/web/：Vite + TS 只读前端与构建产物内嵌流程。
-- [todo] 各端基于 fixtures 的内核单测。
+- `docs/format.md`、`docs/runtime.md` 定稿。
+- `shared/fixtures`：两份示例课表 + `expected.json`（22 个 case）。
+- 四端最小内核：JSONC 解析、周次计算、当前课/下一课求值；均通过 fixtures 的 22/22 单测。
+- `mac/` 只读切片：默认路径与首次启动示例、文件/目录监听与防抖重载、完整课表网格、当前课高亮、周次导航、菜单栏今日课程、置顶悬浮 Bar。
+- `desktop/`：core 静态库、占位 GUI、`houndctl` CLI、CTest。
+- `android/`：`:core` 内核、Compose 占位页。
+- `shared/web/`：Vite + TS 只读课表页（本地 mock 数据）。
+
+[todo]：
+
+- [todo] mac/：课表编辑器、WidgetKit 小组件、内嵌 Web 服务、WebDAV 同步。
+- [todo] desktop/：GUI 编辑器、Bar、`--kiosk` 大屏模式、内嵌 Web 服务、WebDAV 同步；Linux X11/Wayland 置顶适配。
+- [todo] android/：编辑能力、Glance 小组件、WebDAV 同步。
+- [todo] shared/web/：对接内嵌服务的只读 REST 契约。
+- [todo] 各端首次启动、监听、原子写入的运行时契约统一（见 `docs/runtime.md`）。

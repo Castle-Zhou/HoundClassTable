@@ -2,38 +2,28 @@ import HoundCore
 import SwiftUI
 
 @main
+@MainActor
 struct HoundClassTableApp: App {
+    @StateObject private var model: AppModel
+    @StateObject private var bar: BarPanelController
+
+    init() {
+        let model = AppModel()
+        _model = StateObject(wrappedValue: model)
+        _bar = StateObject(wrappedValue: BarPanelController(model: model))
+    }
+
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        WindowGroup(id: "main") {
+            TimetableView(model: model)
         }
-    }
-}
+        .defaultSize(width: 1180, height: 780)
 
-struct ContentView: View {
-    private var scheduleName: String {
-        // 占位实现：直接读仓库内的 fixture。GUI 编辑器与 bundle 资源后续迭代再做。
-        let fixture = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent() // HoundClassTable/
-            .deletingLastPathComponent() // Sources/
-            .deletingLastPathComponent() // mac/
-            .deletingLastPathComponent() // 仓库根
-            .appending(path: "shared/fixtures/high-school.schedule.jsonc")
-        guard let text = try? String(contentsOf: fixture, encoding: .utf8),
-              let schedule = try? parseSchedule(jsonc: text) else {
-            return "（未能加载课表）"
+        MenuBarExtra {
+            MenuBarContent(model: model, bar: bar)
+        } label: {
+            Text(model.menuBarTitle)
         }
-        return schedule.meta.name
-    }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Text("HoundClassTable")
-                .font(.title)
-            Text(scheduleName)
-                .foregroundStyle(.secondary)
-        }
-        .padding(24)
-        .frame(minWidth: 320)
+        .menuBarExtraStyle(.menu)
     }
 }

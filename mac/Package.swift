@@ -10,7 +10,8 @@ let package = Package(
         ),
         .executableTarget(
             name: "HoundClassTable",
-            dependencies: ["HoundCore"]
+            dependencies: ["HoundCore"],
+            resources: [.process("Resources")]
         ),
         .executableTarget(
             name: "houndctl",
