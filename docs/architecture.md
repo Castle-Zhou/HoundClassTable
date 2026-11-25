@@ -144,10 +144,10 @@ Kotlin：
 
 已实现：
 
-- `docs/format.md`（v2）、`docs/runtime.md` 定稿。v2 将时间表与课程表分离，时间点使用稳定 id，支持 break、多套作息与连堂（`span` / `interruptsSpan`）。
-- `shared/fixtures`：两份示例课表 + `expected.json`（29 个 case）+ 非法跨大课间负向语料。
-- 四端最小内核：JSONC 解析、时间表解析、周次计算、当前课/下一课/当前休息/连堂覆盖求值；均通过 fixtures 的 29/29 单测。
-- `mac/` 只读展示 + 编辑器：默认路径与首次启动示例、文件/目录监听与防抖重载、课表网格（连堂合并渲染）、当前课高亮、周次导航、菜单栏今日课程、置顶悬浮 Bar；支持格子规则编辑、科目管理、时间表时间轴编辑、连堂 span 校验、规范化 JSONC 保存与外部修改冲突检测。
+- `docs/format.md`（v2）、`docs/runtime.md` 定稿。v2 将时间表与课程表分离，时间点使用稳定 id，支持 break、多套作息、连堂（`span` / `interruptsSpan`）与按星期/周次选择时间表（`dayLayouts`）。
+- `shared/fixtures`：两份示例课表 + `expected.json`（31 个 case）+ 非法跨大课间负向语料。
+- 四端最小内核：JSONC 解析、时间表解析、按天选择时间表、周次计算、当前课/下一课/当前休息/连堂覆盖求值；fixtures 31 个 case，四端均通过 31/31。
+- `mac/` 只读展示 + 编辑器：默认路径与首次启动示例、文件/目录监听与防抖重载、课表网格（连堂合并渲染）、当前课高亮、周次导航、菜单栏今日课程、置顶悬浮 Bar；支持格子规则编辑、科目管理、时间表时间轴编辑、按星期设置时间表规则、快速排课、连堂 span 校验、规范化 JSONC 保存与外部修改冲突检测。
 - `desktop/`：core 静态库、占位 GUI、`houndctl` CLI（支持 `--layout`）、CTest。
 - `android/`：`:core` 内核、Compose 占位页。
 - `shared/web/`：Vite + TS 只读课表页（本地 mock 数据），支持 break 状态展示。

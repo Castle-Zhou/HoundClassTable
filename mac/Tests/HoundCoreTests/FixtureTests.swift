@@ -28,7 +28,7 @@ final class FixtureTests: XCTestCase {
         let expectedURL = fixturesDir.appending(path: "expected.json")
         let expectedData = try Data(contentsOf: expectedURL)
         let expected = try JSONDecoder().decode(ExpectedFile.self, from: expectedData)
-        XCTAssertEqual(expected.cases.count, 29, "fixture 数量变化时请同步更新测试")
+        XCTAssertEqual(expected.cases.count, 31, "fixture 数量变化时请同步更新测试")
 
         // 课表按文件名缓存，避免重复解析
         var schedules: [String: Schedule] = [:]

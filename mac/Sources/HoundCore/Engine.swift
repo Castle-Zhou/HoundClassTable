@@ -196,6 +196,18 @@ private func ruleMatches(_ rule: Schedule.Rule, week: Int) -> Bool {
         && parityMatches(rule.weekParity, week: week)
 }
 
+/// 当天使用的时间表 id：按数组顺序取 `dayLayouts[dayKey]` 中第一条命中 `week`
+/// 的规则；该天未配置或没有规则命中时返回 `meta.defaultTimeLayout`。
+/// 调用方显式指定时间表时不应调用本函数，显式选择优先于 dayLayouts。
+public func layoutId(schedule: Schedule, dayKey: String, week: Int) -> String {
+    for rule in schedule.dayLayouts[dayKey] ?? [] {
+        let matchesWeek = parseWeeks(rule.weeks).contains(where: { $0.contains(week) })
+        guard matchesWeek, parityMatches(rule.weekParity, week: week) else { continue }
+        return rule.layout
+    }
+    return schedule.meta.defaultTimeLayout
+}
+
 /// 当前时间表中按 entries 顺序排列的 class 时间点。
 private func classEntries(in layout: Schedule.TimeLayout) -> [Schedule.TimeEntry] {
     layout.entries.filter { $0.type == .`class` }
@@ -244,12 +256,14 @@ public func resolveEntry(schedule: Schedule, dayKey: String, slotId: String, wee
 
 /// 按 docs/format.md 的判定语义求值某时刻的周次、当前课、当前休息时段与下一课：
 /// 起点闭终点开、覆盖解析、下一课跳过当前连堂块且不跨天、location 覆盖链。
-/// `layoutId` 缺省时使用 `meta.defaultTimeLayout`。
+/// `layoutId` 显式选择优先；缺省时按星期与周次查 `dayLayouts`，未命中再用
+/// `meta.defaultTimeLayout`。
 public func currentAndNext(schedule: Schedule, at instant: ScheduleInstant,
-                           layoutId: String? = nil) -> NowResult {
+                           layoutId requestedLayoutId: String? = nil) -> NowResult {
     let week = weekNumber(at: instant, semesterStart: schedule.meta.semesterStart)
     let t = instant.minuteOfDay
-    let selectedLayoutId = layoutId ?? schedule.meta.defaultTimeLayout
+    let selectedLayoutId = requestedLayoutId
+        ?? layoutId(schedule: schedule, dayKey: instant.weekdayKey, week: week)
 
     guard let layout = schedule.timeLayouts[selectedLayoutId] else {
         return NowResult(week: week, current: nil, currentBreak: nil, next: nil)

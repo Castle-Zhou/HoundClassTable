@@ -18,6 +18,7 @@
   - 因此更换作息（例如夏季/冬季）只需切换 `timeLayouts` 中的一套，`grid` 与原 id 保持不变。
 - v2 还提供可选的**连堂**字段：规则的 `span` 与 break 时间点的 `interruptsSpan`。两者都有默认值，未使用连堂的旧文件保持有效，因此格式版本仍为 `2`，不升 v3。
 - **连堂是规则的属性，大课间是时间点的属性**：`span` 写在 `grid` 规则上，声明从某节课起连续上几节；某次休息是否允许连堂跨过，由该 break 时间点的 `interruptsSpan` 决定。跨过打断型 break 的 `span` 在解析时报错，不会被静默截断。
+- v2 还提供可选的**按星期时间表** `dayLayouts`：按星期与周次决定当天使用 `timeLayouts` 中的哪一套作息。未配置时完全等同旧行为，因此格式版本仍为 `2`，不升 v3。
 - **v2 不兼容 v1**：v1 的 `timeSlots` 数组已被删除，`grid` 从按索引的数组改为按 id 的字典；`formatVersion` 必须为 `2`。读取端遇到 `1` 或其他不认识的版本应当拒绝并提示，不得按 v1 或混合结构解析。
 
 ## 顶层结构
@@ -27,10 +28,11 @@
 | `formatVersion` | 整数 | 是 | 格式版本。v2 恒为 `2`。 |
 | `meta` | 对象 | 是 | 课表元信息，见下。 |
 | `timeLayouts` | 字典 | 是 | 时间表字典，key 为时间表 id，见下。 |
+| `dayLayouts` | 对象 | 否 | 按星期配置的时间表规则；省略 = 全部使用 `meta.defaultTimeLayout`，见下。 |
 | `subjects` | 字典 | 是 | 科目字典，见下。 |
 | `grid` | 字典 | 是 | 课表网格，以时间点 id 为 key，见下。 |
 
-连堂扩展没有新增顶层字段：`span` 属于 `grid` 中的规则，`interruptsSpan` 属于 `timeLayouts` 中的时间点。`formatVersion` 仍为 `2`；不含这两个字段的文件与引入连堂前的 v2 文件语义完全一致。
+连堂扩展没有新增顶层字段：`span` 属于 `grid` 中的规则，`interruptsSpan` 属于 `timeLayouts` 中的时间点。`formatVersion` 仍为 `2`；不含这两个字段的文件与引入连堂前的 v2 文件语义完全一致。`dayLayouts` 是另一个可选顶层字段，同样不改变 `formatVersion`；省略它时，文件行为与引入 `dayLayouts` 前完全一致。
 
 ### meta
 
@@ -79,9 +81,43 @@
 
 - `timeLayouts` 可以只含一套，也可以含多套（例如夏季/冬季）。多套之间通过复用相同 id 对应同一节课，`grid` 因而不需要为每套作息复制一份。
 - 同一 id 在不同时间表中可以有不同 `start` / `end`，也可以有不同 `name`；`grid` 只认 id，不关心具体钟点。
-- 当前生效的时间表由调用方选择；未指定时使用 `meta.defaultTimeLayout`。当前版本默认只使用 `defaultTimeLayout`，但多套时间表的语义按本文档定义（读取端可在测试或后续 UI 中显式选择，例如 `expected.json` 的 `layout` 字段）。
+- 当前生效的时间表按以下优先级决定：**调用方显式选择 > `dayLayouts` 中当天第一条命中的规则 > `meta.defaultTimeLayout`**。未配置 `dayLayouts` 时，中间一步恒不命中，退化为「使用 `defaultTimeLayout`」，与旧行为完全一致。读取端可在测试或 UI 中显式选择，例如 `expected.json` 的 `layout` 字段。
 - 切换时间表只改变时间点、显示名与 break 时段，不改变 `subjects` 与 `grid`。当前时间表中不存在的 id 不会被遍历到，`grid` 中对应的格子在该时间表下被忽略（**带 `span > 1` 的规则例外**，见下文校验）。
 - **连堂是否被课间打断，取决于当前生效时间表**：同一份 `grid` 里的 `span` 规则，在 `regular` 中可能跨过一个 `interruptsSpan: false` 的短课间，而在 `winter` 中该 id 可能是打断型 break。写文件时要保证每一套时间表都满足 `span` 的校验。
+
+### dayLayouts（可选：按星期选择时间表）
+
+`dayLayouts` 把「星期 + 周次」映射到一套 `timeLayouts`，用于按天切换作息（例如第 9 周起周一改冬季作息，其余日子仍用常规作息）。它是 v2 的**可选扩展**：省略该字段、该天未配置或所有规则都未命中时，行为与旧文件完全一致，全部使用 `meta.defaultTimeLayout`。
+
+```jsonc
+"dayLayouts": {
+  "mon": [
+    { "weeks": "1-8",  "layout": "regular" },
+    { "weeks": "9-18", "weekParity": "odd", "layout": "winter" },
+  ],
+  "tue": [ { "weeks": "1-18", "layout": "winter" } ],
+}
+```
+
+- 第一层 key 为星期，取值为 `"mon"`…`"sun"`；未出现的星期等同不配置。
+- 每天的值为**规则数组**，每项：
+  - `weeks`：必填，语法与 `grid` 规则的 `weeks` 完全相同（逗号分隔的周次与闭区间，如 `"1-8,10,12-16"`）。
+  - `weekParity`：可选，`"odd"` 或 `"even"`，省略 = 不限制单双周。
+  - `layout`：必填，必须是 `timeLayouts` 的 key。
+- 给定星期与周次 `w`，**按数组顺序**检查规则，取**第一条命中**的规则，使用其 `layout`；后面的规则不再参与。
+- 命中条件与 `grid` 规则相同：`w` 落在 `weeks` 内，且 `weekParity` 省略或与 `w` 的奇偶性相符。
+- 没有任何规则命中，或该星期未配置，或 `dayLayouts` 整体省略：使用 `meta.defaultTimeLayout`。
+- 空数组 `[]` 与省略该星期等价（都回退默认）。
+- **显式选择优先**：调用方显式指定了时间表（例如测试用例的 `layout` 字段、UI 的预览选择）时，直接使用 `timeLayouts[该 id]`，不再查询 `dayLayouts`。`dayLayouts` 只决定「未显式选择时」当天使用哪套作息。
+- `dayLayouts` 只影响时间表选择（`entries`、`slotName`、break 时段），不改变 `subjects` 与 `grid`；`span` 校验仍按每一套 `timeLayouts` 独立执行。
+
+**解析校验**（加载整个文件时执行，任一条不满足即为文件错误，读取端必须拒绝整个文件）：
+
+- `dayLayouts` 必须是对象。
+- key 必须是 `"mon"`…`"sun"` 之一；大小写不符、全称（如 `"monday"`）或其他 key 均为文件错误。
+- 每天的值必须是数组。
+- 每条规则的 `weeks` 必填且语法合法；`weekParity` 若出现必须是 `"odd"` / `"even"`。
+- 每条规则的 `layout` 必填，且必须在 `timeLayouts` 中存在。校验与规则是否会在当前日期命中无关：即使某条规则永远不会被选中，非法 `layout` 也必须让整个文件加载失败。
 
 ### subjects
 
@@ -162,7 +198,12 @@
 1. **周次**：`w = floor((t 的日期 - semesterStart) / 7 天) + 1`。
    - `t` 的日期早于 `semesterStart` 时，**一律按第 1 周处理**（clamp 到第 1 周，而不是视为非法）。这是各端必须统一的取舍。
 2. **星期**：由 `t` 的日期取星期，映射到 `grid` 的 key。
-3. **时间表**：调用方指定了 `layout` 时使用 `timeLayouts[layout]`，否则使用 `meta.defaultTimeLayout`。后续的 entry 遍历、`slotName` 与 break 信息都取自当前生效的时间表。
+3. **当天时间表**：先按第 1 步的周次 `w` 与第 2 步的星期，选出当天使用的时间表：
+   - 调用方显式指定了 `layout` 时，直接使用 `timeLayouts[layout]`；
+   - 否则查 `dayLayouts[星期]`，按数组顺序取第一条命中第 `w` 周的规则，使用其 `layout`；
+   - 没有显式选择且没有规则命中（包括该天未配置或 `dayLayouts` 省略）时，使用 `meta.defaultTimeLayout`。
+
+   后续的 entry 遍历、`slotName`、break 信息以及 `span` 覆盖范围，都取自这套**当天生效的时间表**。同一天内 `dayLayouts` 不会因时刻变化而切换；它只由日期（星期 + 周次）决定。
 4. **当前时段**：按 `entries` 数组顺序遍历，取第一个满足 `start <= t < end` 的项（**起点闭、终点开**）。
    - 该项是 `break`：`current = null`，`currentBreak = { id, name, start, end }`。
    - 该项是 `class`（记作 X）：`currentBreak = null`；按下面的**覆盖解析**求 X 在本周的课程，结果可能为 `null`。
@@ -210,7 +251,7 @@
 
 ## 示例一：高中固定课表（单双周轮换 + 连堂 + 多套作息）
 
-高中场景：每周课表固定，仅个别课程按单双周轮换；默认使用常规作息，另有一套冬季作息，复用相同的时间点 id，所有时间整体后移 10 分钟。学期 2025-09-01（周一）开始。
+高中场景：每周课表固定，仅个别课程按单双周轮换；默认使用常规作息，另有一套冬季作息，复用相同的时间点 id，所有时间整体后移 10 分钟。`dayLayouts` 让第 9-18 周的周一使用冬季作息，其余周次和星期仍回退常规作息。学期 2025-09-01（周一）开始。
 
 单周第 3 节物理连堂到第 4 节（`span: 2`），两节之间是一个 `interruptsSpan: false` 的普通短课间；双周第 3 节只上化学单节，第 4 节无课。因此同一份 `p3` 规则数组既表达了「单周连堂」，也表达了「双周拆开」。
 
@@ -226,6 +267,11 @@
     "semesterStart": "2025-09-01",
     // 未指定时间表时使用常规作息
     "defaultTimeLayout": "regular",
+  },
+
+  // 第 9-18 周的周一改用冬季作息；其余周次/星期回退 defaultTimeLayout
+  "dayLayouts": {
+    "mon": [ { "weeks": "9-18", "layout": "winter" } ],
   },
 
   "timeLayouts": {
@@ -313,8 +359,12 @@
 | 09-01 11:00 | 第 1 周（单周） | `p4` 物理，`blockStart: "p3"`，`span: 2` | `null` | `p5` 英语，`blockStart: "p5"`，`span: 1` |
 | 09-08 10:20 | 第 2 周（双周） | `p3` 化学，`blockStart: "p3"`，`span: 1` | `null` | `p5` 英语，`blockStart: "p5"`，`span: 1` |
 | 09-08 11:00 | 第 2 周（双周） | `null`（`p4` 本周无课） | `null` | `p5` 英语，`blockStart: "p5"`，`span: 1` |
+| 10-20 08:05 | 第 8 周 | `p1` 语文，`blockStart: "p1"`，`span: 1` | `null` | `p2` 数学，`blockStart: "p2"`，`span: 1` |
+| 11-03 08:05 | 第 10 周 | `null`（winter 第 1 节 08:10 才开始） | `null` | `p1` 语文，`blockStart: "p1"`，`span: 1` |
 
 注意 09-01 10:20 的 `next` 是 `p5`：当前课 `p3` 命中一个 `span: 2` 的连堂块，`next` 必须跳过块内剩余的 `p4`。
+
+10-20（第 8 周）未命中 `dayLayouts` 的 `9-18` 规则，因此仍用 `regular`，08:05 已在上第 1 节语文；11-03（第 10 周）命中规则，改用 `winter`，第 1 节 08:10 才开始，所以 08:05 的 `current` 为 `null`，`next` 是第 1 节语文。
 
 **反例：大课间打断连堂。** 如果把上面的 `recess` 换成未写 `interruptsSpan` 的 break（默认 `true`）：
 
@@ -326,7 +376,7 @@
 
 ## 示例二：大学周次范围课表
 
-大学场景：同一节课在不同周次范围上是不同的课。学期 2025-09-08（周一）开始。周一第 1 节前 8 周是高等数学，第 9 周起换成程序设计；周一第 3 节仅单周有大学英语；周一第 5 节只在第 3–6 周和第 10 周有大学物理；周三第 2 节第 9 周起加开高等数学。中午 12:10–14:00 为午餐 break。
+大学场景：同一节课在不同周次范围上是不同的课。学期 2025-09-08（周一）开始。周一第 1 节前 8 周是高等数学，第 9 周起换成程序设计；周一第 3 节仅单周有大学英语；周一第 5 节只在第 3–6 周和第 10 周有大学物理；周三第 2 节第 9 周起加开高等数学。中午 12:10–14:00 为午餐 break。该示例**未配置 `dayLayouts`**，所有判定都使用 `meta.defaultTimeLayout`（`regular`），行为与引入 `dayLayouts` 前的 v2 文件完全一致。
 
 ```jsonc
 // 大学周次范围课表示例：前 8 周 / 后 8 周不同课 + 教室

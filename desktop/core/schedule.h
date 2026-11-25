@@ -45,12 +45,21 @@ struct Rule {
     int span = 1;     // 从锚点起连续覆盖的 class 时间点数
 };
 
+// dayLayouts 中的一条规则：按 weeks / weekParity 命中时使用 layout。
+struct DayLayoutRule {
+    QString weeks;      // 必填，"1-8,10" 形式
+    QString weekParity; // null/空 = 不限制；否则 "odd" / "even"
+    QString layout;     // timeLayouts 的 key
+};
+
 struct Schedule {
     int formatVersion = 0;
     QString name;
     QDate semesterStart;
     QString defaultTimeLayout;
     QHash<QString, TimeLayout> timeLayouts;
+    // 星期 key（"mon".."sun"）-> 按顺序匹配的按日时间表规则；未配置的星期不存在
+    QHash<QString, QVector<DayLayoutRule>> dayLayouts;
     QHash<QString, Subject> subjects;
     // 星期 key（"mon".."sun"）-> 时间点 id -> 周次规则数组
     QHash<QString, QHash<QString, QVector<Rule>>> grid;
@@ -82,7 +91,8 @@ struct CurrentAndNext {
 
 // 解析 schedule.jsonc 文本。失败返回 false 并填充 error。
 // 会校验 formatVersion（必须为 2）、时间格式、layout/entry 结构、
-// weeks 表达式、subject 引用，以及 span 规则在每一套时间表中的合法性。
+// weeks 表达式、subject 引用、dayLayouts 的星期/周次/parity/layout 引用，
+// 以及 span 规则在每一套时间表中的合法性。
 bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error = nullptr);
 
 // 解析 "1-8,10" 形式的 weeks 表达式为闭区间列表。失败返回 false。
@@ -91,9 +101,14 @@ bool parseWeeks(const QString &expr, QVector<QPair<int, int>> &out);
 // 周次：semesterStart 起每 7 天一周；at 早于学期开始一律按第 1 周。
 int weekNumber(const QDateTime &at, const QDate &semesterStart);
 
+// 当天使用的时间表 id：按 dayLayouts[dayKey] 数组顺序取第一条命中 week 的规则，
+// 未配置或全部未命中时返回 schedule.defaultTimeLayout。
+QString layoutIdFor(const Schedule &schedule, const QString &dayKey, int week);
+
 // 按 format.md 语义求值：起点闭终点开、规则取第一条命中、连堂覆盖解析、
 // 下一课跳过当前连堂块且不跨天。
-// layoutId 为空时使用 schedule.defaultTimeLayout；不存在的时间表返回空结果。
+// layoutId 非空时显式使用该时间表；为空时按当天星期与周次查 dayLayouts，
+// 未命中回退 schedule.defaultTimeLayout。不存在的时间表返回空结果。
 CurrentAndNext currentAndNext(const Schedule &schedule, const QDateTime &at,
                               const QString &layoutId = QString());
 

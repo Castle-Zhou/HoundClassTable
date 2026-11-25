@@ -14,7 +14,7 @@
 namespace {
 
 // expected.json 的 case 数量，防止语料被删漏时测试静默通过。
-constexpr int kExpectedCaseCount = 29;
+constexpr int kExpectedCaseCount = 31;
 
 QTextStream &out()
 {
@@ -295,7 +295,178 @@ int main()
         }
     }
 
-    out() << (failed == 0 && negativeFailed == 0 ? "OK: " : "FAILED: ") << passed << '/'
-          << cases.size() << " cases passed, " << negativePassed << "/1 negative passed\n";
-    return failed == 0 && negativeFailed == 0 ? 0 : 1;
+    // dayLayouts：命中、顺序、单双周、周次列表、回退与显式覆盖。
+    // 使用内联课表，避免依赖 shared/fixtures 之外的额外文件。
+    int dayLayoutPassed = 0;
+    int dayLayoutFailed = 0;
+    auto reportDayLayout = [&](const QString &name, const QString &failure) {
+        if (failure.isEmpty()) {
+            ++dayLayoutPassed;
+            out() << "PASS dayLayouts (" << name << ")\n";
+        } else {
+            ++dayLayoutFailed;
+            out() << "FAIL dayLayouts (" << name << "): " << failure << '\n';
+        }
+    };
+
+    auto scheduleJson = [](const QString &dayLayouts) {
+        return QStringLiteral(R"JSONC(
+{
+  "formatVersion": 2,
+  "meta": { "name": "dayLayouts test", "semesterStart": "2025-09-01", "defaultTimeLayout": "regular" },
+  "dayLayouts": %1,
+  "timeLayouts": {
+    "regular": {
+      "name": "常规作息",
+      "entries": [
+        { "id": "p1", "name": "第1节", "type": "class", "start": "08:00", "end": "08:45" },
+      ],
+    },
+    "winter": {
+      "name": "冬季作息",
+      "entries": [
+        { "id": "p1", "name": "第1节", "type": "class", "start": "09:00", "end": "09:45" },
+      ],
+    },
+  },
+  "subjects": { "chinese": { "name": "语文", "color": "#C0392B" } },
+  "grid": {
+    "mon": { "p1": [ { "weeks": "1-30", "subject": "chinese" } ] },
+    "tue": { "p1": [ { "weeks": "1-30", "subject": "chinese" } ] },
+    "wed": { "p1": [ { "weeks": "1-30", "subject": "chinese" } ] },
+    "thu": { "p1": [ { "weeks": "1-30", "subject": "chinese" } ] },
+  },
+}
+)JSONC").arg(dayLayouts);
+    };
+
+    const QString validDayLayouts = QStringLiteral(R"JSONC({
+    "mon": [
+      { "weeks": "1-20", "layout": "winter" },
+      { "weeks": "1-20", "layout": "regular" },
+    ],
+    "tue": [ { "weeks": "1-20", "weekParity": "even", "layout": "winter" } ],
+    "wed": [ { "weeks": "1-4,6", "layout": "winter" } ],
+    "thu": [],
+  })JSONC");
+
+    hound::Schedule daySchedule;
+    QString dayLayoutError;
+    if (!hound::parseSchedule(scheduleJson(validDayLayouts), daySchedule, &dayLayoutError)) {
+        reportDayLayout(QStringLiteral("valid fixture parses"),
+                        QStringLiteral("parse failed: %1").arg(dayLayoutError));
+    } else {
+        reportDayLayout(QStringLiteral("valid fixture parses"), QString());
+
+        auto checkLayout = [&](const QString &name, const QString &day, int week,
+                               const QString &expected) {
+            const QString actual = hound::layoutIdFor(daySchedule, day, week);
+            reportDayLayout(name, actual == expected
+                                      ? QString()
+                                      : QStringLiteral("expected %1, got %2")
+                                            .arg(expected, actual));
+        };
+
+        checkLayout(QStringLiteral("mon week 1 first rule wins"), QStringLiteral("mon"), 1,
+                    QStringLiteral("winter"));
+        checkLayout(QStringLiteral("mon week 20 first rule wins"), QStringLiteral("mon"), 20,
+                    QStringLiteral("winter"));
+        checkLayout(QStringLiteral("mon week 21 falls back to default"), QStringLiteral("mon"), 21,
+                    QStringLiteral("regular"));
+        checkLayout(QStringLiteral("tue odd week misses even rule"), QStringLiteral("tue"), 1,
+                    QStringLiteral("regular"));
+        checkLayout(QStringLiteral("tue even week hits even rule"), QStringLiteral("tue"), 2,
+                    QStringLiteral("winter"));
+        checkLayout(QStringLiteral("wed week 4 in range"), QStringLiteral("wed"), 4,
+                    QStringLiteral("winter"));
+        checkLayout(QStringLiteral("wed week 5 not in weeks list"), QStringLiteral("wed"), 5,
+                    QStringLiteral("regular"));
+        checkLayout(QStringLiteral("wed week 6 in weeks list"), QStringLiteral("wed"), 6,
+                    QStringLiteral("winter"));
+        checkLayout(QStringLiteral("thu empty rule array falls back"), QStringLiteral("thu"), 3,
+                    QStringLiteral("regular"));
+        checkLayout(QStringLiteral("fri unconfigured falls back"), QStringLiteral("fri"), 3,
+                    QStringLiteral("regular"));
+
+        auto checkEvaluation = [&](const QString &name, const QString &atString,
+                                   const QString &layoutId, const QString &expectedCurrent,
+                                   const QString &expectedNext) {
+            const QDateTime at = QDateTime::fromString(atString, Qt::ISODate);
+            if (!at.isValid()) {
+                reportDayLayout(name, QStringLiteral("invalid at: %1").arg(atString));
+                return;
+            }
+            const hound::CurrentAndNext result =
+                hound::currentAndNext(daySchedule, at, layoutId);
+            const QString actualCurrent = result.current ? result.current->slot : QString();
+            const QString actualNext = result.next ? result.next->slot : QString();
+            QString failure;
+            if (actualCurrent != expectedCurrent) {
+                failure = QStringLiteral("current expected %1, got %2")
+                              .arg(expectedCurrent.isEmpty() ? QStringLiteral("null")
+                                                             : expectedCurrent,
+                                   actualCurrent.isEmpty() ? QStringLiteral("null")
+                                                           : actualCurrent);
+            } else if (actualNext != expectedNext) {
+                failure = QStringLiteral("next expected %1, got %2")
+                              .arg(expectedNext.isEmpty() ? QStringLiteral("null") : expectedNext,
+                                   actualNext.isEmpty() ? QStringLiteral("null") : actualNext);
+            }
+            reportDayLayout(name, failure);
+        };
+
+        // 2025-09-01 周一 / 09-02 周二 / 09-04 周四 / 09-09 周二（第 2 周）/
+        // 2026-01-19 周一（第 21 周）。
+        checkEvaluation(QStringLiteral("eval mon week 1 uses first rule winter"),
+                        QStringLiteral("2025-09-01T08:30:00+08:00"), QString(),
+                        QString(), QStringLiteral("p1"));
+        checkEvaluation(QStringLiteral("explicit layout beats dayLayouts"),
+                        QStringLiteral("2025-09-01T08:30:00+08:00"), QStringLiteral("regular"),
+                        QStringLiteral("p1"), QString());
+        checkEvaluation(QStringLiteral("eval mon week 21 falls back to regular"),
+                        QStringLiteral("2026-01-19T08:30:00+08:00"), QString(),
+                        QStringLiteral("p1"), QString());
+        checkEvaluation(QStringLiteral("eval tue odd week falls back to regular"),
+                        QStringLiteral("2025-09-02T08:30:00+08:00"), QString(),
+                        QStringLiteral("p1"), QString());
+        checkEvaluation(QStringLiteral("eval tue week 2 uses winter"),
+                        QStringLiteral("2025-09-09T08:30:00+08:00"), QString(),
+                        QString(), QStringLiteral("p1"));
+        checkEvaluation(QStringLiteral("eval thu unconfigured uses regular"),
+                        QStringLiteral("2025-09-04T08:30:00+08:00"), QString(),
+                        QStringLiteral("p1"), QString());
+    }
+
+    auto checkRejected = [&](const QString &name, const QString &dayLayouts) {
+        hound::Schedule ignored;
+        QString error;
+        if (hound::parseSchedule(scheduleJson(dayLayouts), ignored, &error))
+            reportDayLayout(name, QStringLiteral("parse succeeded, expected rejection"));
+        else if (error.isEmpty())
+            reportDayLayout(name, QStringLiteral("parse failed without error message"));
+        else
+            reportDayLayout(name, QString());
+    };
+
+    checkRejected(QStringLiteral("unknown layout is rejected even if never matched"),
+                  QStringLiteral(R"({ "mon": [ { "weeks": "31-40", "layout": "summer" } ] })"));
+    checkRejected(QStringLiteral("full day name is rejected"),
+                  QStringLiteral(R"({ "monday": [ { "weeks": "1-20", "layout": "winter" } ] })"));
+    checkRejected(QStringLiteral("invalid weekParity is rejected"),
+                  QStringLiteral(R"({ "mon": [ { "weeks": "1-20",
+                                     "weekParity": "weekly", "layout": "winter" } ] })"));
+    checkRejected(QStringLiteral("invalid weeks is rejected"),
+                  QStringLiteral(R"({ "mon": [ { "weeks": "0-3", "layout": "winter" } ] })"));
+    checkRejected(QStringLiteral("missing layout is rejected"),
+                  QStringLiteral(R"({ "mon": [ { "weeks": "1-20" } ] })"));
+    checkRejected(QStringLiteral("dayLayouts non-object is rejected"),
+                  QStringLiteral(R"([ { "weeks": "1-20", "layout": "winter" } ])"));
+    checkRejected(QStringLiteral("day value non-array is rejected"),
+                  QStringLiteral(R"({ "mon": { "weeks": "1-20", "layout": "winter" } })"));
+
+    out() << (failed == 0 && negativeFailed == 0 && dayLayoutFailed == 0 ? "OK: " : "FAILED: ")
+          << passed << '/' << cases.size() << " cases passed, " << negativePassed
+          << "/1 negative passed, " << dayLayoutPassed << '/'
+          << (dayLayoutPassed + dayLayoutFailed) << " dayLayouts checks passed\n";
+    return failed == 0 && negativeFailed == 0 && dayLayoutFailed == 0 ? 0 : 1;
 }

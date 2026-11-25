@@ -3,13 +3,16 @@ import Foundation
 import HoundCore
 import SwiftUI
 
-/// 课表网格：星期 × 节次，当前课高亮，支持切换查看周次，点击格子编辑。
+/// 课表网格：星期 × 节次，按每天生效的时间表渲染，当前课高亮。
+/// 支持切换查看周次，点击格子编辑课程，点击星期标题编辑当天的时间表规则。
 struct TimetableView: View {
     @ObservedObject var model: AppModel
 
     @State private var editingCell: CellEditContext?
+    @State private var editingDayLayout: DayLayoutEditContext?
     @State private var showingSubjectManager = false
     @State private var showingTimeLayoutEditor = false
+    @State private var showingQuickSchedule = false
 
     private static let dayKeys = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
@@ -39,6 +42,9 @@ struct TimetableView: View {
             CellEditorView(model: model, dayKey: context.dayKey, slotId: context.slotId) { slotId in
                 editingCell = CellEditContext(dayKey: context.dayKey, slotId: slotId)
             }
+        }
+        .sheet(item: $editingDayLayout) { context in
+            DayLayoutEditorView(model: model, dayKey: context.dayKey, week: context.week)
         }
         .alert("文件已在磁盘上修改", isPresented: saveConflictBinding) {
             Button("覆盖保存", role: .destructive) { model.forceSave() }
@@ -107,6 +113,17 @@ struct TimetableView: View {
                 .buttonStyle(.bordered)
                 .disabled(true)
                 .help("没有未保存的修改")
+            }
+
+            Button {
+                showingQuickSchedule = true
+            } label: {
+                Label("快速排课", systemImage: "bolt.fill")
+            }
+            .buttonStyle(.bordered)
+            .help("按星期与周次批量排课")
+            .sheet(isPresented: $showingQuickSchedule) {
+                QuickScheduleView(model: model)
             }
 
             Button {
@@ -248,12 +265,41 @@ struct TimetableView: View {
 
     private static let timeColumnWidth: CGFloat = 76
     private static let minimumDayWidth: CGFloat = 96
-    private static let headerHeight: CGFloat = 46
+    private static let headerHeight: CGFloat = 64
     private static let rowHeight: CGFloat = 76
 
-    /// 当前时间表中参与 grid 的节次（break 不显示为行）。
-    private var classEntries: [Schedule.TimeEntry] {
-        model.timeLayout?.entries.filter { $0.type == .`class` } ?? []
+    /// 网格中的一行：当前显示周所有实际使用时间表的 class 时间点并集。
+    private struct GridRow: Identifiable {
+        let id: String
+        let name: String
+        /// 行头显示的默认时间：优先 defaultTimeLayout，否则首个包含该 id 的时间表。
+        let start: String
+        let end: String
+    }
+
+    /// 行集合 = 7 天实际使用的时间表中 class 时间点 id 的并集。
+    /// 先按默认时间表的 class 顺序，未出现过的 id 再按天/时间顺序追加。
+    private var gridRows: [GridRow] {
+        guard let schedule = model.schedule else { return [] }
+        var rows: [GridRow] = []
+        var seen = Set<String>()
+
+        let defaultEntries = schedule.timeLayouts[schedule.meta.defaultTimeLayout]?.entries ?? []
+        for entry in defaultEntries where entry.type == .`class` {
+            guard seen.insert(entry.id).inserted else { continue }
+            rows.append(GridRow(id: entry.id, name: entry.name, start: entry.start, end: entry.end))
+        }
+
+        for dayKey in Self.dayKeys {
+            guard let layout = model.dayLayout(for: dayKey, week: model.displayWeek) else { continue }
+            for entry in layout.entries where entry.type == .`class` {
+                guard seen.insert(entry.id).inserted else { continue }
+                rows.append(GridRow(id: entry.id, name: entry.name,
+                                    start: entry.start, end: entry.end))
+            }
+        }
+
+        return rows
     }
 
     private var grid: some View {
@@ -303,8 +349,11 @@ struct TimetableView: View {
         // 只有显示的是当前周时，才把实际今天标出来。
         let isCurrentWeek = model.displayWeek == model.now?.week
         let isToday = isCurrentWeek && key == todayKey
+        let layoutId = model.layoutId(for: key, week: model.displayWeek)
+        let layoutName = model.schedule?.timeLayouts[layoutId]?.name
+        let isDefaultLayout = layoutId == model.schedule?.meta.defaultTimeLayout
 
-        return VStack(spacing: 1) {
+        return VStack(spacing: 2) {
             HStack(spacing: 4) {
                 Text(label)
                     .font(.callout.bold())
@@ -319,12 +368,38 @@ struct TimetableView: View {
             Text(dateLabel(for: key))
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
+            if let layoutName {
+                if isDefaultLayout {
+                    Text(layoutName)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else {
+                    Text(layoutName)
+                        .font(.caption2.bold())
+                        .foregroundStyle(.tint)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(.tint.opacity(0.14), in: Capsule())
+                        .lineLimit(1)
+                }
+            }
         }
         .frame(maxWidth: .infinity)
         .frame(height: Self.headerHeight)
         .background(.quaternary.opacity(isToday ? 0.9 : 0.4))
         .overlay(alignment: .leading) { verticalDivider }
         .overlay(alignment: .bottom) { horizontalDivider }
+        .contentShape(Rectangle())
+        .onTapGesture { openDayLayoutEditor(dayKey: key) }
+        .help("点击编辑\(label)使用的时间表")
+    }
+
+    /// 打开该星期的时间表规则编辑 sheet；当前显示周作为规则预览周。
+    private func openDayLayoutEditor(dayKey: String) {
+        guard model.schedule != nil else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        editingDayLayout = DayLayoutEditContext(dayKey: dayKey, week: model.displayWeek)
     }
 
     /// 当前显示周中该星期对应的日期，格式 M/d。
@@ -360,17 +435,17 @@ struct TimetableView: View {
 
     private var timeColumn: some View {
         VStack(spacing: 0) {
-            ForEach(classEntries, id: \.id) { entry in
-                timeCell(entry)
+            ForEach(gridRows) { row in
+                timeCell(row)
             }
         }
     }
 
-    private func timeCell(_ entry: Schedule.TimeEntry) -> some View {
+    private func timeCell(_ row: GridRow) -> some View {
         VStack(spacing: 2) {
-            Text(entry.name)
+            Text(row.name)
                 .font(.caption.bold())
-            Text("\(entry.start)–\(entry.end)")
+            Text("\(row.start)–\(row.end)")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -382,20 +457,29 @@ struct TimetableView: View {
 
     private func dayColumn(dayKey: String) -> some View {
         VStack(spacing: 0) {
-            ForEach(classEntries, id: \.id) { entry in
-                classCell(dayKey: dayKey, slotId: entry.id)
+            ForEach(gridRows) { row in
+                classCell(dayKey: dayKey, row: row)
             }
         }
     }
 
-    private func classCell(dayKey: String, slotId: String) -> some View {
-        let resolved = model.entry(dayKey: dayKey, slotId: slotId, week: model.displayWeek)
-        let blockSlots = resolved.map { model.blockSlots(for: $0) } ?? []
-        let isBlockStart = blockSlots.first == slotId
-        let isBlockEnd = blockSlots.last == slotId
+    private func classCell(dayKey: String, row: GridRow) -> some View {
+        let week = model.displayWeek
+        let slotEntry = model.timeEntry(slotId: row.id, dayKey: dayKey, week: week)
+        let availableEntry = slotEntry?.type == .`class` ? slotEntry : nil
+        let resolved = availableEntry == nil
+            ? nil
+            : model.entry(dayKey: dayKey, slotId: row.id, week: week)
+        let blockSlots = resolved.map { model.blockSlots(for: $0, dayKey: dayKey, week: week) } ?? []
+        let isBlockStart = blockSlots.first == row.id
+        let isBlockEnd = blockSlots.last == row.id
         let tint = resolved.map { color(for: $0) } ?? .gray
         // 连堂块内任意一节都编辑块起点；空单元格编辑自身。
-        let editSlotId = resolved?.blockStart ?? slotId
+        let editSlotId = resolved?.blockStart ?? row.id
+
+        // 当天这节的作息与行头的默认时间不同时，标出当天自己的时间。
+        let dayTimeLabel = availableEntry.map { "\($0.start)–\($0.end)" }
+        let showsTimeHint = availableEntry.map { $0.start != row.start || $0.end != row.end } ?? false
 
         // 只有块起点显示科目内容；块内后续行只保留连续背景
         let showsContent = resolved != nil && isBlockStart
@@ -411,9 +495,9 @@ struct TimetableView: View {
             guard model.followsCurrentWeek, dayKey == todayKey,
                   model.now?.week == model.displayWeek,
                   let current = model.now?.current else { return [] }
-            return model.blockSlots(for: current)
+            return model.blockSlots(for: current, dayKey: todayKey, week: model.displayWeek)
         }()
-        let isCurrent = currentSlots.contains(slotId)
+        let isCurrent = currentSlots.contains(row.id)
         // 当前课：整块填充科目色（与左侧竖条一致），用对比色文字；其余课程保持浅底 + 竖条。
         let foreground = isCurrent ? contrastingTextColor(for: tint) : Color.primary
         let secondary = isCurrent ? foreground.opacity(0.78) : Color.secondary
@@ -439,6 +523,16 @@ struct TimetableView: View {
             } else {
                 Rectangle()
                     .fill(.background.opacity(0.35))
+            }
+
+            if showsTimeHint, let dayTimeLabel {
+                Text(dayTimeLabel)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(resolved == nil ? Color.secondary : secondary)
+                    .padding(4)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: .bottomTrailing)
+                    .allowsHitTesting(false)
             }
         }
         .frame(maxWidth: .infinity)

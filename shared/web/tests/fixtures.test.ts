@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { currentAndNext, parseSchedule, type BreakEntry, type ClassEntry, type Schedule } from "../src/core/schedule";
+import {
+  currentAndNext,
+  layoutIdFor,
+  parseSchedule,
+  type BreakEntry,
+  type ClassEntry,
+  type Schedule,
+} from "../src/core/schedule";
 import expectedJson from "../../fixtures/expected.json?raw";
 import highSchoolJsonc from "../../fixtures/high-school.schedule.jsonc?raw";
 import invalidSpanJsonc from "../../fixtures/invalid-span-across-break.schedule.jsonc?raw";
@@ -58,9 +65,21 @@ function loadSchedule(file: string): Schedule {
   return s;
 }
 
+function replaceOnce(needle: string, replacement: string): string {
+  if (!highSchoolJsonc.includes(needle)) throw new Error(`fixture 中找不到待替换片段: ${needle}`);
+  return highSchoolJsonc.replace(needle, replacement);
+}
+
+/** high-school 中 dayLayouts.mon 的原始规则行，用于替换成测试规则。 */
+const MON_LAYOUT_RULES = '"mon": [ { "weeks": "9-18", "layout": "winter" } ],';
+
+function replaceMonLayoutRules(arrayLiteral: string): string {
+  return replaceOnce(MON_LAYOUT_RULES, `"mon": ${arrayLiteral},`);
+}
+
 describe("shared/fixtures 语料（与 docs/format.md 语义逐字段比对）", () => {
-  it("语料包含 29 个 case", () => {
-    expect(cases).toHaveLength(29);
+  it("语料包含 31 个 case", () => {
+    expect(cases).toHaveLength(31);
   });
 
   it.each(cases.map((c, i) => [i, c.comment ?? c.at, c] as const))("case %d: %s", (_i, _label, c) => {
@@ -79,11 +98,6 @@ describe("shared/fixtures 语料（与 docs/format.md 语义逐字段比对）",
 });
 
 describe("span 解析校验", () => {
-  function replaceOnce(needle: string, replacement: string): string {
-    if (!highSchoolJsonc.includes(needle)) throw new Error(`fixture 中找不到待替换片段: ${needle}`);
-    return highSchoolJsonc.replace(needle, replacement);
-  }
-
   it("span 必须是 >= 1 的整数", () => {
     expect(() => parseSchedule(replaceOnce('"span": 2', '"span": 0'))).toThrow(/span/);
     expect(() => parseSchedule(replaceOnce('"span": 2', '"span": 1.5'))).toThrow(/span/);
@@ -113,5 +127,120 @@ describe("span 解析校验", () => {
     expect(() => parseSchedule(replaceOnce('"interruptsSpan": false', '"interruptsSpan": "no"'))).toThrow(
       /interruptsSpan/,
     );
+  });
+});
+
+describe("dayLayouts 按星期选择时间表", () => {
+  it("命中规则时使用规则指定的时间表", () => {
+    const schedule = parseSchedule(highSchoolJsonc);
+    expect(layoutIdFor(schedule, "mon", 8)).toBe("regular");
+    expect(layoutIdFor(schedule, "mon", 9)).toBe("winter");
+    expect(layoutIdFor(schedule, "mon", 18)).toBe("winter");
+    expect(layoutIdFor(schedule, "mon", 19)).toBe("regular");
+  });
+
+  it("该天未配置、未配置 dayLayouts 或规则为空时回退默认时间表", () => {
+    const highSchool = parseSchedule(highSchoolJsonc);
+    expect(layoutIdFor(highSchool, "tue", 10)).toBe("regular");
+    expect(layoutIdFor(highSchool, "sun", 1)).toBe("regular");
+
+    const university = loadSchedule("university.schedule.jsonc");
+    expect(layoutIdFor(university, "mon", 9)).toBe("regular");
+
+    const empty = parseSchedule(replaceMonLayoutRules("[]"));
+    expect(layoutIdFor(empty, "mon", 10)).toBe("regular");
+  });
+
+  it("按数组顺序取第一条命中的规则", () => {
+    const winterFirst = parseSchedule(
+      replaceMonLayoutRules(
+        '[{ "weeks": "9-18", "layout": "winter" }, { "weeks": "1-20", "layout": "regular" }]',
+      ),
+    );
+    expect(layoutIdFor(winterFirst, "mon", 10)).toBe("winter");
+
+    const regularFirst = parseSchedule(
+      replaceMonLayoutRules(
+        '[{ "weeks": "1-20", "layout": "regular" }, { "weeks": "9-18", "layout": "winter" }]',
+      ),
+    );
+    expect(layoutIdFor(regularFirst, "mon", 10)).toBe("regular");
+  });
+
+  it("weekParity 参与命中判断", () => {
+    const schedule = parseSchedule(
+      replaceMonLayoutRules('[{ "weeks": "1-20", "weekParity": "even", "layout": "winter" }]'),
+    );
+    expect(layoutIdFor(schedule, "mon", 10)).toBe("winter");
+    expect(layoutIdFor(schedule, "mon", 9)).toBe("regular");
+  });
+
+  it("选中的时间表决定 current / currentBreak 的 entry 遍历", () => {
+    const schedule = parseSchedule(highSchoolJsonc);
+    const at = toLocalDate("2025-10-27T11:45:00+08:00"); // 第 9 周周一，dayLayouts 命中 winter
+
+    const auto = currentAndNext(schedule, at);
+    expect(auto.current).toMatchObject({
+      slot: "p4",
+      slotName: "第4节",
+      blockStart: "p3",
+      span: 2,
+      subject: "physics",
+    });
+    expect(auto.currentBreak).toBeNull();
+
+    // 显式 layoutId 优先：regular 下 11:45 已在午餐内。
+    const explicit = currentAndNext(schedule, at, "regular");
+    expect(explicit.current).toBeNull();
+    expect(explicit.currentBreak).toEqual({ id: "lunch", name: "午餐", start: "11:40", end: "13:30" });
+  });
+});
+
+describe("dayLayouts 解析校验", () => {
+  const DAY_LAYOUTS_BLOCK = [
+    '  "dayLayouts": {',
+    '    "mon": [ { "weeks": "9-18", "layout": "winter" } ],',
+    "  },",
+  ].join("\n");
+
+  it("dayLayouts 必须是对象", () => {
+    const source = replaceOnce(DAY_LAYOUTS_BLOCK, '"dayLayouts": [],');
+    expect(() => parseSchedule(source)).toThrow(/dayLayouts 必须是对象/);
+  });
+
+  it("星期 key 必须是 mon…sun", () => {
+    const source = replaceOnce(MON_LAYOUT_RULES, '"monday": [ { "weeks": "9-18", "layout": "winter" } ],');
+    expect(() => parseSchedule(source)).toThrow(/key "monday" 非法/);
+  });
+
+  it("每天的值必须是规则数组", () => {
+    const source = replaceOnce(MON_LAYOUT_RULES, '"mon": { "weeks": "9-18", "layout": "winter" },');
+    expect(() => parseSchedule(source)).toThrow(/dayLayouts\.mon 必须是规则数组/);
+  });
+
+  it("规则必须提供合法的 weeks", () => {
+    const source = replaceMonLayoutRules('[{ "weeks": "9..18", "layout": "winter" }]');
+    expect(() => parseSchedule(source)).toThrow(/weeks/);
+  });
+
+  it("规则的 weekParity 必须是 odd / even", () => {
+    const source = replaceMonLayoutRules(
+      '[{ "weeks": "9-18", "weekParity": "weekly", "layout": "winter" }]',
+    );
+    expect(() => parseSchedule(source)).toThrow(/weekParity/);
+  });
+
+  it("规则必须同时提供 weeks 与 layout", () => {
+    expect(() => parseSchedule(replaceMonLayoutRules('[{ "weeks": "9-18" }]'))).toThrow(
+      /缺少 weeks \/ layout/,
+    );
+    expect(() => parseSchedule(replaceMonLayoutRules('[{ "layout": "winter" }]'))).toThrow(
+      /缺少 weeks \/ layout/,
+    );
+  });
+
+  it("非法 layout 让整个文件加载失败，即使规则永远不命中", () => {
+    const source = replaceMonLayoutRules('[{ "weeks": "900-901", "layout": "spring" }]');
+    expect(() => parseSchedule(source)).toThrow(/未知时间表 "spring"/);
   });
 });

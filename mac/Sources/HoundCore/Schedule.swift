@@ -6,18 +6,53 @@ public struct Schedule: Codable, Equatable {
     public var meta: Meta
     /// key 为时间表 id（如 "regular"），value 为该套作息。
     public var timeLayouts: [String: TimeLayout]
+    /// 按星期配置的时间表规则：key 为 "mon"..."sun"，value 为按顺序匹配的规则数组。
+    /// 省略或未命中时使用 `meta.defaultTimeLayout`。
+    public var dayLayouts: [String: [DayLayoutRule]]
     public var subjects: [String: Subject]
     /// key 为 "mon"..."sun"；第二层 key 为时间点 id，每格为周次规则数组。
     public var grid: [String: [String: [Rule]]]
 
     public init(formatVersion: Int = 2, meta: Meta,
-                timeLayouts: [String: TimeLayout], subjects: [String: Subject],
+                timeLayouts: [String: TimeLayout],
+                dayLayouts: [String: [DayLayoutRule]] = [:],
+                subjects: [String: Subject],
                 grid: [String: [String: [Rule]]]) {
         self.formatVersion = formatVersion
         self.meta = meta
         self.timeLayouts = timeLayouts
+        self.dayLayouts = dayLayouts
         self.subjects = subjects
         self.grid = grid
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case formatVersion, meta, timeLayouts, dayLayouts, subjects, grid
+    }
+
+    /// `dayLayouts` 是可省略字段，缺失时按空字典解析；其余字段仍要求存在。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        formatVersion = try c.decode(Int.self, forKey: .formatVersion)
+        meta = try c.decode(Meta.self, forKey: .meta)
+        timeLayouts = try c.decode([String: TimeLayout].self, forKey: .timeLayouts)
+        dayLayouts = try c.decodeIfPresent([String: [DayLayoutRule]].self,
+                                           forKey: .dayLayouts) ?? [:]
+        subjects = try c.decode([String: Subject].self, forKey: .subjects)
+        grid = try c.decode([String: [String: [Rule]]].self, forKey: .grid)
+    }
+
+    /// 空 `dayLayouts` 不写出，保持「省略 = 使用默认时间表」的等价关系。
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(formatVersion, forKey: .formatVersion)
+        try c.encode(meta, forKey: .meta)
+        try c.encode(timeLayouts, forKey: .timeLayouts)
+        if !dayLayouts.isEmpty {
+            try c.encode(dayLayouts, forKey: .dayLayouts)
+        }
+        try c.encode(subjects, forKey: .subjects)
+        try c.encode(grid, forKey: .grid)
     }
 
     public struct Meta: Codable, Equatable {
@@ -124,11 +159,31 @@ public struct Schedule: Codable, Equatable {
         /// 有效跨度：省略 span 时按 1 处理。
         public var effectiveSpan: Int { span ?? 1 }
     }
+
+    /// 某一天的一条时间表选择规则：命中 weeks 与 weekParity 时使用其 layout。
+    public struct DayLayoutRule: Codable, Equatable {
+        /// 逗号分隔的周次与闭区间，语法与 `Rule.weeks` 相同。
+        public var weeks: String
+        /// "odd" | "even"，省略 = 不限制单双周。
+        public var weekParity: String?
+        /// 必须是 `timeLayouts` 的 key。
+        public var layout: String
+
+        public init(weeks: String, weekParity: String? = nil, layout: String) {
+            self.weeks = weeks
+            self.weekParity = weekParity
+            self.layout = layout
+        }
+    }
 }
 
 public enum ScheduleError: Error, Equatable, LocalizedError {
     case unsupportedFormatVersion(Int)
     case missingDefaultTimeLayout(String)
+    case invalidDayLayoutDayKey(String)
+    case invalidDayLayoutWeeks(dayKey: String, weeks: String)
+    case invalidDayLayoutWeekParity(dayKey: String, weekParity: String)
+    case missingDayLayoutLayout(dayKey: String, layoutId: String)
     case duplicateTimeEntryId(layoutId: String, entryId: String)
     case invalidTimeEntryType(entryId: String, type: String)
     case invalidTimeFormat(layoutId: String, entryId: String, value: String)
@@ -148,6 +203,14 @@ public enum ScheduleError: Error, Equatable, LocalizedError {
             return "不支持的 formatVersion: \(version)（仅支持 2）"
         case .missingDefaultTimeLayout(let layoutId):
             return "meta.defaultTimeLayout 指向不存在的时间表: \(layoutId)"
+        case .invalidDayLayoutDayKey(let dayKey):
+            return "dayLayouts 的星期 key 非法: \(dayKey)（应为 mon...sun）"
+        case .invalidDayLayoutWeeks(let dayKey, let weeks):
+            return "dayLayouts.\(dayKey) 的 weeks 格式非法: \(weeks)"
+        case .invalidDayLayoutWeekParity(let dayKey, let weekParity):
+            return "dayLayouts.\(dayKey) 的 weekParity 非法: \(weekParity)（应为 odd/even）"
+        case .missingDayLayoutLayout(let dayKey, let layoutId):
+            return "dayLayouts.\(dayKey) 引用了不存在的时间表: \(layoutId)"
         case .duplicateTimeEntryId(let layoutId, let entryId):
             return "时间表 \(layoutId) 中时间点 id 重复: \(entryId)"
         case .invalidTimeEntryType(let entryId, let type):
@@ -179,6 +242,9 @@ public enum ScheduleError: Error, Equatable, LocalizedError {
 public enum ScheduleEditError: Error, Equatable, LocalizedError {
     case invalidWeeks(String)
     case subjectInUse(id: String, count: Int)
+    case invalidSubjectId(String)
+    case duplicateSubjectId(String)
+    case unknownSubject(String)
 
     public var errorDescription: String? {
         switch self {
@@ -186,6 +252,12 @@ public enum ScheduleEditError: Error, Equatable, LocalizedError {
             return "周次格式非法: \(spec)（应为逗号分隔的正整数或 lo-hi 区间，且 lo <= hi）"
         case .subjectInUse(let id, let count):
             return "科目 \(id) 仍被 \(count) 条课表规则引用，不能删除"
+        case .invalidSubjectId(let id):
+            return "科目 id 不能为空"
+        case .duplicateSubjectId(let id):
+            return "科目 id 已存在: \(id)"
+        case .unknownSubject(let id):
+            return "科目不存在: \(id)"
         }
     }
 }
@@ -212,9 +284,11 @@ public func parseSchedule(jsonc: String) throws -> Schedule {
 
 /// 归一化可省略的默认值与等价写法，保证 parse → serialize → parse 后模型稳定：
 /// span == 1 视为 nil；interruptsSpan == true（默认）视为 nil，false 保留；
-/// 空规则格子与空星期视为不存在（与省略等价，序列化时也不会输出）。
+/// 空规则格子、空星期与空的 dayLayouts 日期视为不存在（与省略等价，序列化时也不会输出）。
 private func normalizeParsedSchedule(_ schedule: Schedule) -> Schedule {
     var schedule = schedule
+
+    schedule.dayLayouts = schedule.dayLayouts.filter { !$0.value.isEmpty }
 
     var layouts: [String: Schedule.TimeLayout] = [:]
     for (layoutId, layout) in schedule.timeLayouts {
@@ -253,6 +327,8 @@ public func validateSchedule(_ schedule: Schedule) throws {
         throw ScheduleError.missingDefaultTimeLayout(schedule.meta.defaultTimeLayout)
     }
 
+    try validateDayLayouts(in: schedule)
+
     for (layoutId, layout) in schedule.timeLayouts {
         var seenIds = Set<String>()
         var previousStart: Int?
@@ -281,6 +357,30 @@ public func validateSchedule(_ schedule: Schedule) throws {
     }
 
     try validateSpans(in: schedule)
+}
+
+/// dayLayouts 校验：星期 key、weeks 语法、weekParity 取值与 layout 引用都必须合法。
+/// 校验与规则当前是否命中无关；任一非法即拒绝整个文件。
+private func validateDayLayouts(in schedule: Schedule) throws {
+    let validDayKeys: Set<String> = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+    for dayKey in schedule.dayLayouts.keys.sorted() {
+        guard validDayKeys.contains(dayKey) else {
+            throw ScheduleError.invalidDayLayoutDayKey(dayKey)
+        }
+
+        for rule in schedule.dayLayouts[dayKey] ?? [] {
+            guard (try? parseWeeksStrict(rule.weeks)) != nil else {
+                throw ScheduleError.invalidDayLayoutWeeks(dayKey: dayKey, weeks: rule.weeks)
+            }
+            if let parity = rule.weekParity, parity != "odd", parity != "even" {
+                throw ScheduleError.invalidDayLayoutWeekParity(dayKey: dayKey, weekParity: parity)
+            }
+            guard schedule.timeLayouts[rule.layout] != nil else {
+                throw ScheduleError.missingDayLayoutLayout(dayKey: dayKey, layoutId: rule.layout)
+            }
+        }
+    }
 }
 
 /// 连堂校验：span 必须 >= 1；span > 1 的规则必须在每一套时间表中，

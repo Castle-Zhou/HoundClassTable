@@ -74,11 +74,21 @@ struct CellEditorView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text("编辑 \(weekdayLabel(for: dayKey)) \(slotName(for: activeSlotId))")
                 .font(.title3.bold())
-            if let timeEntry = timeEntry(for: activeSlotId) {
-                Text("\(timeEntry.start)–\(timeEntry.end)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                if let timeEntry = timeEntry(for: activeSlotId) {
+                    Text("\(timeEntry.start)–\(timeEntry.end)")
+                        .font(.caption.monospacedDigit())
+                }
+                if let schedule = model.schedule {
+                    let layoutId = model.layoutId(for: dayKey, week: model.displayWeek)
+                    Text(schedule.timeLayouts[layoutId]?.name ?? layoutId)
+                        .font(.caption)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(.quaternary.opacity(0.6), in: Capsule())
+                }
             }
+            .foregroundStyle(.secondary)
         }
     }
 
@@ -293,7 +303,7 @@ struct CellEditorView: View {
     }
 
     private var spanLimit: Int {
-        max(1, model.maxSpan(slotId: activeSlotId))
+        max(1, model.maxSpan(slotId: activeSlotId, dayKey: dayKey, week: model.displayWeek))
     }
 
     private var canApply: Bool {
@@ -301,7 +311,7 @@ struct CellEditorView: View {
     }
 
     private func timeEntry(for slotId: String) -> Schedule.TimeEntry? {
-        model.timeLayout?.entries.first { $0.id == slotId }
+        model.timeEntry(slotId: slotId, dayKey: dayKey, week: model.displayWeek)
     }
 
     private func slotName(for slotId: String) -> String {

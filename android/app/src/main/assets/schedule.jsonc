@@ -11,6 +11,11 @@
     "defaultTimeLayout": "regular",
   },
 
+  // 第 9-18 周的周一改用冬季作息；其余周次/星期回退 defaultTimeLayout
+  "dayLayouts": {
+    "mon": [ { "weeks": "9-18", "layout": "winter" } ],
+  },
+
   "timeLayouts": {
     "regular": {
       "name": "常规作息",

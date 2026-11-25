@@ -68,10 +68,21 @@ export interface Rule {
   span?: number;
 }
 
+/** 某一天在给定周次下使用的时间表规则。 */
+export interface DayLayoutRule {
+  /** 逗号分隔的周次与闭区间，如 "1-8,10,12-16"。 */
+  weeks: string;
+  weekParity?: WeekParity;
+  /** timeLayouts 的 key。 */
+  layout: string;
+}
+
 export interface Schedule {
   formatVersion: number;
   meta: ScheduleMeta;
   timeLayouts: Record<string, TimeLayout>;
+  /** 星期 → 时间表规则数组；缺失的星期或空数组等同使用 meta.defaultTimeLayout。 */
+  dayLayouts?: Partial<Record<DayKey, DayLayoutRule[]>>;
   subjects: Record<string, Subject>;
   /** 星期 → 时间点 id → 周次规则数组；缺失的格子视为空。 */
   grid: Partial<Record<DayKey, Record<string, Rule[]>>>;
@@ -205,6 +216,34 @@ export function parseSchedule(source: string): Schedule {
     }
   }
 
+  const rawDayLayouts = raw.dayLayouts as unknown;
+  if (rawDayLayouts !== undefined) {
+    if (rawDayLayouts === null || typeof rawDayLayouts !== "object" || Array.isArray(rawDayLayouts)) {
+      throw new Error("schedule: dayLayouts 必须是对象");
+    }
+    for (const [day, rules] of Object.entries(rawDayLayouts as Record<string, unknown>)) {
+      if (!DAY_KEYS.includes(day as DayKey)) {
+        throw new Error(`schedule: dayLayouts 的 key "${day}" 非法`);
+      }
+      if (!Array.isArray(rules)) {
+        throw new Error(`schedule: dayLayouts.${day} 必须是规则数组`);
+      }
+      for (const rawRule of rules as unknown[]) {
+        const rule = rawRule as Partial<DayLayoutRule> | null;
+        if (rule === null || typeof rule !== "object" || typeof rule.weeks !== "string" || typeof rule.layout !== "string") {
+          throw new Error(`schedule: dayLayouts.${day} 的规则缺少 weeks / layout`);
+        }
+        if (rule.weekParity !== undefined && rule.weekParity !== "odd" && rule.weekParity !== "even") {
+          throw new Error(`schedule: dayLayouts.${day} 的非法 weekParity "${String(rule.weekParity)}"`);
+        }
+        parseWeeks(rule.weeks); // 顺带校验 weeks 字符串
+        if (!Object.prototype.hasOwnProperty.call(raw.timeLayouts, rule.layout)) {
+          throw new Error(`schedule: dayLayouts.${day} 引用了未知时间表 "${rule.layout}"`);
+        }
+      }
+    }
+  }
+
   // 规则引用的科目必须存在于 subjects 字典，否则为文件错误
   for (const [day, cells] of Object.entries(raw.grid)) {
     if (!cells || typeof cells !== "object") {
@@ -261,12 +300,17 @@ export function weekIncluded(weeks: string, w: number): boolean {
   return parseWeeks(weeks).some(([lo, hi]) => lo <= w && w <= hi);
 }
 
+/** weeks 区间 + weekParity 过滤，grid 规则与 dayLayouts 规则共用。 */
+function matchesWeeks(weeks: string, weekParity: WeekParity | undefined, w: number): boolean {
+  if (!weekIncluded(weeks, w)) return false;
+  if (weekParity === "odd") return w % 2 === 1;
+  if (weekParity === "even") return w % 2 === 0;
+  return true;
+}
+
 /** 一条规则在给定周次 w 下是否命中（weeks 区间 + weekParity 过滤）。 */
 export function ruleMatches(rule: Rule, w: number): boolean {
-  if (!weekIncluded(rule.weeks, w)) return false;
-  if (rule.weekParity === "odd") return w % 2 === 1;
-  if (rule.weekParity === "even") return w % 2 === 0;
-  return true;
+  return matchesWeeks(rule.weeks, rule.weekParity, w);
 }
 
 /**
@@ -334,19 +378,28 @@ export function resolveEntry(
 }
 
 /**
+ * 当天使用的时间表 id：按数组顺序取 dayLayouts[dayKey] 中第一条命中第 week 周的规则。
+ * 该天未配置、数组为空或全部未命中时回退 meta.defaultTimeLayout。
+ */
+export function layoutIdFor(schedule: Schedule, dayKey: DayKey, week: number): string {
+  const hit = schedule.dayLayouts?.[dayKey]?.find((rule) => matchesWeeks(rule.weeks, rule.weekParity, week));
+  return hit?.layout ?? schedule.meta.defaultTimeLayout;
+}
+
+/**
  * 当前课 / 下一课。
  * - 当前时段：按 entries 顺序取第一个 start <= t < end（起点闭、终点开）；
  *   break 产生 currentBreak，class 经覆盖解析命中才有 current。
  * - 下一课：当前课属于连堂块时跳过块内剩余 class 时间点；否则从 start > t 开始。
  *   今天后续没有课则为 null，不跨天。
- * - 时间表：显式 layoutId，缺省用 meta.defaultTimeLayout。
+ * - 时间表：显式 layoutId > dayLayouts 当天第一条命中 > meta.defaultTimeLayout。
  */
 export function currentAndNext(schedule: Schedule, at: Date, layoutId?: string): NowAndNext {
   const week = weekNumber(at, schedule.meta.semesterStart);
   const day = DAY_KEYS[at.getDay()];
   const t = at.getHours() * 3600 + at.getMinutes() * 60 + at.getSeconds();
 
-  const layoutKey = layoutId ?? schedule.meta.defaultTimeLayout;
+  const layoutKey = layoutId ?? layoutIdFor(schedule, day, week);
   const layout = schedule.timeLayouts[layoutKey];
   if (!layout) throw new Error(`schedule: 未知时间表 "${layoutKey}"`);
 

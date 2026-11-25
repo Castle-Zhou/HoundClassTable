@@ -19,6 +19,8 @@ data class Schedule(
     val formatVersion: Int,
     val meta: Meta,
     val timeLayouts: Map<String, TimeLayout>,
+    /** 按星期配置的时间表规则；省略 = 全部使用 meta.defaultTimeLayout。 */
+    val dayLayouts: Map<String, List<DayLayoutRule>> = emptyMap(),
     val subjects: Map<String, Subject>,
     val grid: Map<String, Map<String, List<Rule>>>,
 ) {
@@ -29,7 +31,22 @@ data class Schedule(
         require(meta.defaultTimeLayout in timeLayouts) {
             "meta.defaultTimeLayout 引用了不存在的时间表: ${meta.defaultTimeLayout}"
         }
+        validateDayLayouts()
         validateSpanRules()
+    }
+
+    /** 校验 dayLayouts 的星期 key 与 layout 引用，与规则当前是否会命中无关。 */
+    private fun validateDayLayouts() {
+        for ((dayKey, rules) in dayLayouts) {
+            require(dayKey in DAY_KEYS) {
+                "dayLayouts 中的星期 key 非法: $dayKey（仅允许 mon..sun）"
+            }
+            for (rule in rules) {
+                require(rule.layout in timeLayouts) {
+                    "dayLayouts[$dayKey] 引用了不存在的时间表: ${rule.layout}"
+                }
+            }
+        }
     }
 
     /**
@@ -85,6 +102,8 @@ data class Schedule(
         private val jsonc = Json {
             allowComments = true
             allowTrailingComma = true
+            // 忽略当前内核不认识的字段，保证带新增字段的文件向前兼容。
+            ignoreUnknownKeys = true
         }
 
         /** 解析 schedule.jsonc 文本（JSONC：允许注释与尾逗号）。 */
@@ -101,6 +120,33 @@ data class Meta(
     /** 默认使用的时间表 id，必须存在于 timeLayouts。 */
     val defaultTimeLayout: String,
 )
+
+/**
+ * dayLayouts 中某一天的一条规则：命中时当天改用 [layout]。
+ * 按数组顺序取第一条命中当前周的规则。
+ */
+@Serializable
+data class DayLayoutRule(
+    /** 逗号分隔的周次与闭区间，如 "1-8,10,12-16"，语法与 grid 规则的 weeks 相同。 */
+    val weeks: String,
+    /** "odd" | "even"，null = 不限制单双周。 */
+    val weekParity: String? = null,
+    /** 时间表 id，必须存在于 timeLayouts。 */
+    val layout: String,
+) {
+    init {
+        // 加载时即校验 weeks 语法，避免坏规则潜伏到求值阶段。
+        parseWeeks(weeks)
+        require(weekParity == null || weekParity == WEEK_PARITY_ODD || weekParity == WEEK_PARITY_EVEN) {
+            "dayLayouts 规则的 weekParity 非法: $weekParity（仅允许 odd / even）"
+        }
+    }
+
+    /** 周次区间列表（闭区间）。 */
+    val weekRanges: List<IntRange> get() = parseWeeks(weeks)
+
+    fun matches(week: Int): Boolean = matchesWeek(week, weekRanges, weekParity)
+}
 
 /** 时间表中的一个时间点（一节课或一个休息时段）。 */
 @Serializable
@@ -189,30 +235,44 @@ data class Rule(
     /** 周次区间列表（闭区间）。 */
     val weekRanges: List<IntRange> get() = parseWeeks(weeks)
 
-    fun matches(week: Int): Boolean {
-        val inRange = weekRanges.any { week in it }
-        if (!inRange) return false
-        return when (weekParity) {
-            null -> true
-            "odd" -> week % 2 == 1
-            "even" -> week % 2 == 0
-            else -> false
-        }
+    fun matches(week: Int): Boolean = matchesWeek(week, weekRanges, weekParity)
+}
+
+/** 周次落在 [weekRanges] 内，且满足 [weekParity]（null = 不限单双周）。 */
+private fun matchesWeek(week: Int, weekRanges: List<IntRange>, weekParity: String?): Boolean {
+    if (weekRanges.none { week in it }) return false
+    return when (weekParity) {
+        null -> true
+        WEEK_PARITY_ODD -> week % 2 == 1
+        WEEK_PARITY_EVEN -> week % 2 == 0
+        else -> false
     }
 }
 
-/** 解析 "1-8,10,12-16" 形式的周次表达式为闭区间列表。 */
-fun parseWeeks(weeks: String): List<IntRange> =
-    weeks.split(',').map { part ->
+private const val WEEK_PARITY_ODD = "odd"
+private const val WEEK_PARITY_EVEN = "even"
+
+/** 解析 "1-8,10,12-16" 形式的周次表达式为闭区间列表；语法非法时抛 IllegalArgumentException。 */
+fun parseWeeks(weeks: String): List<IntRange> {
+    require(weeks.isNotBlank()) { "weeks 不能为空" }
+    return weeks.split(',').map { part ->
         val p = part.trim()
+        require(p.isNotEmpty()) { "weeks 含有空项: \"$weeks\"" }
         val dash = p.indexOf('-')
         if (dash < 0) {
-            val w = p.toInt()
+            val w = p.toIntOrNull()
+            require(w != null && w >= 1) { "weeks 中的周次非法: \"$p\"（应为 >= 1 的整数）" }
             w..w
         } else {
-            p.substring(0, dash).toInt()..p.substring(dash + 1).toInt()
+            val lo = p.substring(0, dash).trim().toIntOrNull()
+            val hi = p.substring(dash + 1).trim().toIntOrNull()
+            require(lo != null && hi != null && lo >= 1 && lo <= hi) {
+                "weeks 中的区间非法: \"$p\"（应为 a-b，且 1 <= a <= b）"
+            }
+            lo..hi
         }
     }
+}
 
 /** 当前课 / 下一课的求值结果。 */
 data class Evaluation(
@@ -260,6 +320,18 @@ fun weekNumber(at: LocalDate, semesterStart: LocalDate): Int {
 
 private val DAY_KEYS = arrayOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
+/**
+ * 选出 [dayKey] 在第 [week] 周使用的当天时间表 id。
+ *
+ * 按数组顺序取 `dayLayouts[dayKey]` 中第一条命中的规则；该天未配置、
+ * 数组为空或没有规则命中时回退 `meta.defaultTimeLayout`。
+ */
+fun layoutIdFor(schedule: Schedule, dayKey: String, week: Int): String =
+    schedule.dayLayouts[dayKey].orEmpty()
+        .firstOrNull { it.matches(week) }
+        ?.layout
+        ?: schedule.meta.defaultTimeLayout
+
 /** 覆盖解析的中间结果：一节课程及其所在连堂块。 */
 private data class ResolvedLesson(
     val entry: TimeEntry,
@@ -283,7 +355,8 @@ private data class ResolvedLesson(
 /**
  * 在给定时刻求值课表：周次、当前课、当前休息时段、下一课。
  *
- * [layoutId] 缺省时使用 meta.defaultTimeLayout。
+ * [layoutId] 显式指定时优先使用该时间表；缺省时按当天（星期 + 周次）查 `dayLayouts`，
+ * 没有规则命中则回退 `meta.defaultTimeLayout`。
  *
  * 语义（docs/format.md）：
  * - 时间点起点闭、终点开；
@@ -300,13 +373,14 @@ fun currentAndNext(
     val date = at.toLocalDate()
     val time = at.toLocalTime()
     val week = weekNumber(date, schedule.semesterStart)
+    val dayKey = DAY_KEYS[date.dayOfWeek.value - DayOfWeek.MONDAY.value]
 
-    val layoutKey = layoutId ?: schedule.meta.defaultTimeLayout
+    // 显式选择 > dayLayouts 当天第一条命中 > meta.defaultTimeLayout
+    val layoutKey = layoutId ?: layoutIdFor(schedule, dayKey, week)
     val layout = schedule.timeLayouts[layoutKey]
         ?: error("课表中不存在时间表: $layoutKey")
     val entries = layout.entries
 
-    val dayKey = DAY_KEYS[date.dayOfWeek.value - DayOfWeek.MONDAY.value]
     val dayGrid = schedule.grid[dayKey].orEmpty()
 
     /** 从 [anchorIndex] 起连续 [span] 个 class 时间点的下标；不足时返回 null。 */

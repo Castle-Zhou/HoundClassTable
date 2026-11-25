@@ -3,17 +3,20 @@ import HoundCore
 import SwiftUI
 
 /// 科目管理 sheet：左侧按名称排序的科目列表，右侧编辑表单。
-/// 每个科目的修改先保留在本地草稿中，切换科目不会丢失；点“保存”时统一提交。
+/// 修改先保留在按科目稳定的草稿键下，切换科目不会丢失；保存时统一提交。
+/// 科目 id 可以修改，保存时会自动迁移所有 grid 规则中的引用。
 struct SubjectManagerView: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
+    /// 稳定的草稿键：已有科目用原 id，新建科目用 draft-UUID。
     @State private var selectedId: String?
     @State private var drafts: [String: SubjectForm] = [:]
     @State private var form: SubjectForm?
     @State private var errorMessage: String?
     @State private var deleteAlert: String?
     @State private var closeAlert = false
+    @State private var showingAdvanced = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -27,7 +30,7 @@ struct SubjectManagerView: View {
             Divider()
             bottomBar
         }
-        .frame(width: 720, height: 480)
+        .frame(width: 760, height: 560)
         .onAppear {
             if selectedId == nil, let first = subjectRows.first {
                 selectedId = first.id
@@ -134,14 +137,56 @@ struct SubjectManagerView: View {
                     }
 
                     Section("标识") {
-                        LabeledContent("科目 id") {
-                            Text(form?.id ?? "")
-                                .monospaced()
-                        }
                         if !isCreating {
                             LabeledContent("引用") {
                                 Text("\(referenceCount) 条规则")
                                     .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 0) {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    showingAdvanced.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text("高级设置")
+                                        .font(.callout)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.secondary)
+                                        .rotationEffect(.degrees(showingAdvanced ? 90 : 0))
+                                }
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            if showingAdvanced {
+                                HStack(spacing: 12) {
+                                    Text("科目 id")
+                                    Spacer(minLength: 12)
+                                    TextField("", text: idBinding)
+                                        .textFieldStyle(.plain)
+                                        .multilineTextAlignment(.trailing)
+                                        .monospaced()
+                                }
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, 14)
+                                .background(.quaternary.opacity(0.35),
+                                            in: RoundedRectangle(cornerRadius: 6))
+                                .padding(.horizontal, 8)
+                                .padding(.bottom, 8)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+
+                            if let idProblem, !showingAdvanced {
+                                Text(idProblem)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                                    .padding(.bottom, 6)
                             }
                         }
                     }
@@ -188,6 +233,7 @@ struct SubjectManagerView: View {
     // MARK: - 数据
 
     private struct SubjectRow: Identifiable {
+        /// 稳定的草稿键，不随 id 改名而变化。
         let id: String
         let name: String
         let color: String
@@ -242,17 +288,23 @@ struct SubjectManagerView: View {
 
     private var subjectRows: [SubjectRow] {
         let modelSubjects = model.schedule?.subjects ?? [:]
-        let ids = Set(modelSubjects.keys).union(drafts.keys)
-        return ids.map { id in
-            let subject = modelSubjects[id]
-            let draft = drafts[id]
-            let display = draft ?? subject.map { SubjectForm(id: id, subject: $0) }
-            let dirty = draft.map { !$0.matches(subject) } ?? false
+        let keys = Set(modelSubjects.keys).union(drafts.keys)
+        return keys.map { key in
+            let subject = modelSubjects[key]
+            let draft = drafts[key]
+            let display = draft ?? subject.map { SubjectForm(id: key, subject: $0) }
+            let name = display?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let dirty: Bool
+            if let draft {
+                dirty = draft.id != key || !draft.matches(subject)
+            } else {
+                dirty = false
+            }
             return SubjectRow(
-                id: id,
-                name: display?.name.isEmpty == false ? display!.name : "新科目",
+                id: key,
+                name: name.isEmpty ? "新科目" : name,
                 color: display?.colorHex ?? "#8E8E93",
-                referenceCount: subject == nil ? 0 : model.referenceCount(forSubject: id),
+                referenceCount: subject == nil ? 0 : model.referenceCount(forSubject: key),
                 isDirty: dirty
             )
         }
@@ -263,38 +315,78 @@ struct SubjectManagerView: View {
     }
 
     private var isCreating: Bool {
-        guard let id = form?.id else { return false }
-        return model.schedule?.subjects[id] == nil
+        guard let selectedId else { return false }
+        return model.schedule?.subjects[selectedId] == nil
     }
 
     private var referenceCount: Int {
-        guard let id = form?.id, !isCreating else { return 0 }
-        return model.referenceCount(forSubject: id)
+        guard let selectedId, !isCreating else { return 0 }
+        return model.referenceCount(forSubject: selectedId)
+    }
+
+    /// 草稿键 -> 保存后的最终科目 id。
+    private var finalIds: [String: String] {
+        let modelSubjects = model.schedule?.subjects ?? [:]
+        var result: [String: String] = [:]
+        for key in modelSubjects.keys where drafts[key] == nil {
+            result[key] = key
+        }
+        for (key, draft) in drafts {
+            result[key] = draft.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return result
+    }
+
+    private var idProblem: String? {
+        guard let form else { return nil }
+        let id = form.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        if id.isEmpty { return "科目 id 不能为空" }
+        let others = finalIds.filter { $0.key != selectedId }.map(\.value)
+        if others.contains(id) { return "科目 id 已存在" }
+        return nil
     }
 
     private var hasUnsavedChanges: Bool {
         let modelSubjects = model.schedule?.subjects ?? [:]
-        return drafts.contains { id, draft in
-            guard let subject = modelSubjects[id] else { return true }
-            return !draft.matches(subject)
+        return drafts.contains { key, draft in
+            guard let subject = modelSubjects[key] else { return true }
+            return draft.id != key || !draft.matches(subject)
+        }
+    }
+
+    private var allDraftsValid: Bool {
+        let ids = finalIds.values
+        guard !ids.contains(where: { $0.isEmpty }) else { return false }
+        guard Set(ids).count == ids.count else { return false }
+        return drafts.values.allSatisfy {
+            !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 
     private var canSave: Bool {
-        guard hasUnsavedChanges else { return false }
-        return drafts.values.allSatisfy {
-            !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
+        hasUnsavedChanges && allDraftsValid && idProblem == nil
     }
 
     private func stringBinding(_ keyPath: WritableKeyPath<SubjectForm, String>) -> Binding<String> {
         Binding(
             get: { form?[keyPath: keyPath] ?? "" },
             set: { value in
-                guard var current = form else { return }
+                guard let selectedId, var current = form else { return }
                 current[keyPath: keyPath] = value
                 form = current
-                drafts[current.id] = current
+                drafts[selectedId] = current
+            }
+        )
+    }
+
+    private var idBinding: Binding<String> {
+        Binding(
+            get: { form?.id ?? "" },
+            set: { value in
+                guard let selectedId, var current = form else { return }
+                current.id = value
+                form = current
+                drafts[selectedId] = current
             }
         )
     }
@@ -303,10 +395,10 @@ struct SubjectManagerView: View {
         Binding(
             get: { Color(hex: form?.colorHex ?? "#8E8E93") },
             set: { newValue in
-                guard var current = form else { return }
+                guard let selectedId, var current = form else { return }
                 current.colorHex = newValue.hexString
                 form = current
-                drafts[current.id] = current
+                drafts[selectedId] = current
             }
         )
     }
@@ -320,32 +412,32 @@ struct SubjectManagerView: View {
 
     // MARK: - 动作
 
-    private func loadForm(for id: String?) {
+    private func loadForm(for key: String?) {
         errorMessage = nil
-        guard let id else {
+        guard let key else {
             form = nil
             return
         }
-        if let draft = drafts[id] {
+        if let draft = drafts[key] {
             form = draft
-        } else if let subject = model.schedule?.subjects[id] {
-            form = SubjectForm(id: id, subject: subject)
+        } else if let subject = model.schedule?.subjects[key] {
+            form = SubjectForm(id: key, subject: subject)
         } else {
             form = nil
         }
     }
 
     private func createNew() {
-        let id = generateSubjectId()
-        let blank = SubjectForm.blank(id: id)
-        drafts[id] = blank
+        let key = "draft-\(UUID().uuidString)"
+        let blank = SubjectForm.blank(id: generateSubjectId())
+        drafts[key] = blank
         form = blank
-        selectedId = id
+        selectedId = key
         errorMessage = nil
     }
 
     private func generateSubjectId() -> String {
-        let existing = Set((model.schedule?.subjects ?? [:]).keys).union(drafts.keys)
+        let existing = Set(finalIds.values)
         var index = 1
         while existing.contains("subject-\(index)") {
             index += 1
@@ -354,47 +446,51 @@ struct SubjectManagerView: View {
     }
 
     private func saveAll() {
-        guard let schedule = model.schedule else {
-            errorMessage = "课表尚未加载"
-            return
-        }
-        guard canSave else { return }
+        guard canSave, let schedule = model.schedule else { return }
 
-        let original = schedule.subjects
-        for (id, draft) in drafts.sorted(by: { $0.key < $1.key }) {
-            if let subject = original[id], draft.matches(subject) { continue }
-            do {
-                try model.upsertSubject(id: id, subject: draft.subjectValue)
-            } catch {
-                errorMessage = error.localizedDescription
-                return
+        let changes = drafts.map { key, draft in
+            SubjectChange(
+                originalId: schedule.subjects[key] == nil ? nil : key,
+                newId: draft.id.trimmingCharacters(in: .whitespacesAndNewlines),
+                subject: draft.subjectValue
+            )
+        }
+        let selectedNewId = selectedId.flatMap {
+            drafts[$0]?.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        do {
+            try model.applySubjectChanges(changes)
+            drafts.removeAll()
+            if let selectedNewId, model.schedule?.subjects[selectedNewId] != nil {
+                selectedId = selectedNewId
+            } else {
+                selectedId = subjectRows.first?.id
             }
+            loadForm(for: selectedId)
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
         }
-
-        drafts.removeAll()
-        loadForm(for: selectedId)
-        errorMessage = nil
     }
 
     private func deleteSelected() {
-        guard let id = selectedId else { return }
-        // 尚未保存的新科目只删草稿，不触碰模型。
-        if model.schedule?.subjects[id] == nil {
-            drafts.removeValue(forKey: id)
-            selectedId = subjectRows.first?.id
-            return
+        guard let key = selectedId else { return }
+        if model.schedule?.subjects[key] != nil {
+            do {
+                try model.deleteSubject(id: key)
+            } catch ScheduleEditError.subjectInUse(_, let count) {
+                deleteAlert = "该科目仍被 \(count) 条课表规则引用，无法删除。\n"
+                    + "请先在课表中修改这些规则。"
+                return
+            } catch {
+                deleteAlert = error.localizedDescription
+                return
+            }
         }
-        do {
-            try model.deleteSubject(id: id)
-            drafts.removeValue(forKey: id)
-            selectedId = subjectRows.first?.id
-            errorMessage = nil
-        } catch ScheduleEditError.subjectInUse(_, let count) {
-            deleteAlert = "该科目仍被 \(count) 条课表规则引用，无法删除。\n"
-                + "请先在课表中修改这些规则。"
-        } catch {
-            deleteAlert = error.localizedDescription
-        }
+        drafts.removeValue(forKey: key)
+        selectedId = subjectRows.first?.id
+        errorMessage = nil
     }
 
     private func requestClose() {

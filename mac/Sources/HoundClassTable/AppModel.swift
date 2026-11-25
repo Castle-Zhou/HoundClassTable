@@ -150,11 +150,11 @@ final class AppModel: ObservableObject {
     }
 
     /// 用当前时刻重算周次、当前课、当前休息时段与下一课。
+    /// 不显式指定 layout，让 `currentAndNext` 按 dayLayouts 选择当天的时间表。
     func refreshNow() {
         guard let schedule else { return }
         let instant = ScheduleInstant(date: Date(), timeZone: .current)
-        let result = currentAndNext(schedule: schedule, at: instant,
-                                    layoutId: schedule.meta.defaultTimeLayout)
+        let result = currentAndNext(schedule: schedule, at: instant)
         now = result
         if followsCurrentWeek {
             displayWeek = result.week
@@ -163,10 +163,31 @@ final class AppModel: ObservableObject {
 
     // MARK: - 时间表
 
-    /// 当前生效的时间表：v2 默认使用 meta.defaultTimeLayout。
-    var timeLayout: Schedule.TimeLayout? {
+    /// 今天的星期 key（本地墙钟）。
+    var todayDayKey: String {
+        ScheduleInstant(date: Date(), timeZone: .current).weekdayKey
+    }
+
+    /// 今天所在周次；尚未求值时回退到当前显示周。
+    var currentWeek: Int {
+        now?.week ?? displayWeek
+    }
+
+    /// 某天某周实际生效的时间表 id。
+    func layoutId(for dayKey: String, week: Int) -> String {
+        guard let schedule else { return "" }
+        return HoundCore.layoutId(schedule: schedule, dayKey: dayKey, week: week)
+    }
+
+    /// 某天某周实际生效的时间表；课表未加载时返回 nil。
+    func dayLayout(for dayKey: String, week: Int) -> Schedule.TimeLayout? {
         guard let schedule else { return nil }
-        return schedule.timeLayouts[schedule.meta.defaultTimeLayout]
+        return schedule.timeLayouts[layoutId(for: dayKey, week: week)]
+    }
+
+    /// 今天生效的时间表。
+    var timeLayout: Schedule.TimeLayout? {
+        dayLayout(for: todayDayKey, week: currentWeek)
     }
 
     // MARK: - 周次导航
@@ -203,35 +224,50 @@ final class AppModel: ObservableObject {
 
     // MARK: - 查询辅助
 
-    /// 展示用：取某天某时间点在指定周的课（含连堂覆盖解析）。
+    /// 展示用：取某天某时间点在指定周的课（含连堂覆盖解析），按当天生效的时间表解析。
     func entry(dayKey: String, slotId: String, week: Int) -> ClassEntry? {
         guard let schedule else { return nil }
         return resolveEntry(schedule: schedule, dayKey: dayKey, slotId: slotId, week: week,
-                            layoutId: schedule.meta.defaultTimeLayout)
+                            layoutId: layoutId(for: dayKey, week: week))
     }
 
     func subject(for entry: ClassEntry) -> Schedule.Subject? {
         schedule?.subjects[entry.subject]
     }
 
-    /// 按时间点 id 在当前时间表中查起止时间。
-    func timeEntry(for entry: ClassEntry) -> Schedule.TimeEntry? {
-        timeLayout?.entries.first { $0.id == entry.slot }
+    /// 按时间点 id 在某天实际生效的时间表中查 entry。
+    func timeEntry(slotId: String, dayKey: String, week: Int) -> Schedule.TimeEntry? {
+        dayLayout(for: dayKey, week: week)?.entries.first { $0.id == slotId }
     }
 
-    /// 连堂块包含的 class 时间点 id，按当前时间表顺序；span == 1 或无法解析时只含当前节。
-    func blockSlots(for entry: ClassEntry) -> [String] {
-        guard let entries = timeLayout?.entries.filter({ $0.type == .`class` }),
+    /// 某条课对应的时间点，按它所在那天的时间表解析。
+    func timeEntry(for entry: ClassEntry, dayKey: String, week: Int) -> Schedule.TimeEntry? {
+        timeEntry(slotId: entry.slot, dayKey: dayKey, week: week)
+    }
+
+    /// 今天某条课对应的时间点。
+    func timeEntry(for entry: ClassEntry) -> Schedule.TimeEntry? {
+        timeEntry(for: entry, dayKey: todayDayKey, week: currentWeek)
+    }
+
+    /// 连堂块包含的 class 时间点 id，按当天生效时间表的顺序；span == 1 或无法解析时只含当前节。
+    func blockSlots(for entry: ClassEntry, dayKey: String, week: Int) -> [String] {
+        guard let entries = dayLayout(for: dayKey, week: week)?.entries.filter({ $0.type == .`class` }),
               let startIndex = entries.firstIndex(where: { $0.id == entry.blockStart })
         else { return [entry.slot] }
         let endIndex = min(startIndex + max(entry.span, 1), entries.count)
         return entries[startIndex..<endIndex].map(\.id)
     }
 
+    /// 今天某条课的连堂块。
+    func blockSlots(for entry: ClassEntry) -> [String] {
+        blockSlots(for: entry, dayKey: todayDayKey, week: currentWeek)
+    }
+
     /// 连堂块的显示标题，如“第3-4节”；span == 1 时返回当前节名称。
-    func blockTitle(for entry: ClassEntry) -> String {
+    func blockTitle(for entry: ClassEntry, dayKey: String, week: Int) -> String {
         guard entry.span > 1,
-              let entries = timeLayout?.entries.filter({ $0.type == .`class` }),
+              let entries = dayLayout(for: dayKey, week: week)?.entries.filter({ $0.type == .`class` }),
               let startIndex = entries.firstIndex(where: { $0.id == entry.blockStart })
         else { return entry.slotName }
 
@@ -244,36 +280,44 @@ final class AppModel: ObservableObject {
         return "\(firstName)–\(lastName)"
     }
 
+    /// 今天某条课的连堂块标题。
+    func blockTitle(for entry: ClassEntry) -> String {
+        blockTitle(for: entry, dayKey: todayDayKey, week: currentWeek)
+    }
+
     /// 从“第3节”这类名称中取出数字部分，用于生成显示范围。
     private static func numberToken(in name: String) -> String? {
         let digits = name.filter(\.isNumber)
         return digits.isEmpty ? nil : digits
     }
 
-    /// 今天的课程块（连堂合并为一项，按开始时间排序）。
+    /// 今天的课程块（按当天生效时间表解析，连堂合并为一项，按开始时间排序）。
     var todayBlocks: [TodayBlock] {
-        guard let schedule, let now, let layout = timeLayout else { return [] }
-        let instant = ScheduleInstant(date: Date(), timeZone: .current)
+        guard let schedule, let now else { return [] }
+        let dayKey = todayDayKey
+        let week = now.week
+        guard let layout = dayLayout(for: dayKey, week: week) else { return [] }
+        let selectedLayoutId = layoutId(for: dayKey, week: week)
         var seen = Set<String>()
         var result: [TodayBlock] = []
 
-        for timeEntry in layout.entries where timeEntry.type == .`class` {
-            guard let entry = resolveEntry(schedule: schedule, dayKey: instant.weekdayKey,
-                                           slotId: timeEntry.id, week: now.week,
-                                           layoutId: schedule.meta.defaultTimeLayout),
+        for layoutEntry in layout.entries where layoutEntry.type == .`class` {
+            guard let entry = resolveEntry(schedule: schedule, dayKey: dayKey,
+                                           slotId: layoutEntry.id, week: week,
+                                           layoutId: selectedLayoutId),
                   seen.insert(entry.blockStart).inserted
             else { continue }
 
-            let slots = blockSlots(for: entry)
+            let slots = blockSlots(for: entry, dayKey: dayKey, week: week)
             let start = layout.entries.first(where: { $0.id == slots.first })?.start
-                ?? timeEntry.start
+                ?? layoutEntry.start
             let end = layout.entries.first(where: { $0.id == slots.last })?.end
-                ?? timeEntry.end
+                ?? layoutEntry.end
             result.append(TodayBlock(
                 id: entry.blockStart,
                 start: start,
                 end: end,
-                title: blockTitle(for: entry),
+                title: blockTitle(for: entry, dayKey: dayKey, week: week),
                 entry: entry,
                 subject: subject(for: entry),
                 isCurrent: now.current?.blockStart == entry.blockStart
@@ -301,10 +345,30 @@ final class AppModel: ObservableObject {
         refreshNow()
     }
 
+    /// 快速排课：给某天多个时间点插入目标周次的规则，成功后标记未保存并刷新当前课。
+    /// 校验失败时抛错且不落地。
+    func applyDaySchedule(dayKey: String, weeks: String,
+                          assignments: [HoundCore.DayScheduleAssignment]) throws {
+        var editor = ScheduleEditor(schedule: try editableSchedule())
+        try editor.applyDaySchedule(dayKey: dayKey, weeks: weeks, assignments: assignments)
+        schedule = editor.schedule
+        isDirty = true
+        refreshNow()
+    }
+
     /// 新增或覆盖科目。校验失败时抛错且不落地。
     func upsertSubject(id: String, subject: Schedule.Subject) throws {
         var editor = ScheduleEditor(schedule: try editableSchedule())
         try editor.upsertSubject(id: id, subject: subject)
+        schedule = editor.schedule
+        isDirty = true
+        refreshNow()
+    }
+
+    /// 批量提交科目新增/改名/字段修改，并迁移 grid 中的引用。
+    func applySubjectChanges(_ changes: [SubjectChange]) throws {
+        var editor = ScheduleEditor(schedule: try editableSchedule())
+        try editor.applySubjectChanges(changes)
         schedule = editor.schedule
         isDirty = true
         refreshNow()
@@ -329,6 +393,21 @@ final class AppModel: ObservableObject {
         refreshNow()
     }
 
+    /// 替换某星期的 dayLayouts 规则；空数组表示删除该星期配置（回退默认时间表）。
+    /// 校验失败时抛错且不落地。
+    func replaceDayLayouts(dayKey: String, rules: [Schedule.DayLayoutRule]) throws {
+        var updated = try editableSchedule()
+        if rules.isEmpty {
+            updated.dayLayouts.removeValue(forKey: dayKey)
+        } else {
+            updated.dayLayouts[dayKey] = rules
+        }
+        try validateSchedule(updated)
+        schedule = updated
+        isDirty = true
+        refreshNow()
+    }
+
     /// 某科目在全部格子规则中的引用条数。
     func referenceCount(forSubject id: String) -> Int {
         guard let schedule else { return 0 }
@@ -341,12 +420,17 @@ final class AppModel: ObservableObject {
         return ScheduleEditor(schedule: schedule).referenceCount(forEntryId: id)
     }
 
-    /// 从该节起最多能连续覆盖多少个 class 时间点，用于连堂 Stepper 的上限。
-    func maxSpan(slotId: String) -> Int {
+    /// 某天某周从该节起最多能连续覆盖多少个 class 时间点，用于连堂 Stepper 的上限。
+    func maxSpan(slotId: String, dayKey: String, week: Int) -> Int {
         guard let schedule else { return 0 }
         return HoundCore.maxSpan(schedule: schedule,
-                                 layoutId: schedule.meta.defaultTimeLayout,
+                                 layoutId: layoutId(for: dayKey, week: week),
                                  slotId: slotId)
+    }
+
+    /// 今天从该节起的连堂上限。
+    func maxSpan(slotId: String) -> Int {
+        maxSpan(slotId: slotId, dayKey: todayDayKey, week: currentWeek)
     }
 
     private func editableSchedule() throws -> Schedule {

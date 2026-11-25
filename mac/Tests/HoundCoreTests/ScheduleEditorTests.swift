@@ -143,4 +143,97 @@ final class ScheduleEditorTests: XCTestCase {
         }
         XCTAssertEqual(editor.schedule, before)
     }
+
+    // MARK: - 快速排课
+
+    func testApplyDayScheduleInsertsRulesAtFront() throws {
+        var editor = try makeEditor()
+
+        try editor.applyDaySchedule(dayKey: "mon", weeks: "5", assignments: [
+            DayScheduleAssignment(slotId: "p1", subject: "physics"),
+            DayScheduleAssignment(slotId: "p2", subject: "math"),
+        ])
+
+        XCTAssertEqual(editor.schedule.grid["mon"]?["p1"], [
+            Schedule.Rule(weeks: "5", subject: "physics"),
+            Schedule.Rule(weeks: "1-20", subject: "math"),
+        ])
+        XCTAssertEqual(editor.schedule.grid["mon"]?["p2"],
+                       [Schedule.Rule(weeks: "5", subject: "math")], "缺失的格子应创建")
+        XCTAssertNoThrow(try validateSchedule(editor.schedule))
+    }
+
+    func testApplyDayScheduleOverridesOnlyTargetWeeks() throws {
+        var editor = try makeEditor()
+
+        try editor.applyDaySchedule(dayKey: "mon", weeks: "5", assignments: [
+            DayScheduleAssignment(slotId: "p1", subject: "physics"),
+        ])
+
+        XCTAssertEqual(resolveEntry(schedule: editor.schedule, dayKey: "mon",
+                                    slotId: "p1", week: 5)?.subject, "physics")
+        XCTAssertEqual(resolveEntry(schedule: editor.schedule, dayKey: "mon",
+                                    slotId: "p1", week: 6)?.subject, "math",
+                       "目标周之外的旧规则应保留")
+    }
+
+    func testApplyDayScheduleKeepsSpanAndNormalizesSingleSpan() throws {
+        var editor = try makeEditor()
+
+        try editor.applyDaySchedule(dayKey: "mon", weeks: "9-10", assignments: [
+            DayScheduleAssignment(slotId: "p1", subject: "physics", span: 2),
+            DayScheduleAssignment(slotId: "p3", subject: "math", span: 1),
+        ])
+
+        XCTAssertEqual(editor.schedule.grid["mon"]?["p1"]?.first?.span, 2)
+        XCTAssertNil(editor.schedule.grid["mon"]?["p3"]?.first?.span,
+                     "span <= 1 应归一化为 nil")
+
+        let covered = resolveEntry(schedule: editor.schedule, dayKey: "mon",
+                                   slotId: "p2", week: 9)
+        XCTAssertEqual(covered?.blockStart, "p1")
+        XCTAssertEqual(covered?.span, 2)
+        XCTAssertEqual(covered?.subject, "physics")
+    }
+
+    func testApplyDayScheduleRejectsInvalidWeeksWithoutMutation() throws {
+        var editor = try makeEditor()
+        let before = editor.schedule
+
+        XCTAssertThrowsError(try editor.applyDaySchedule(dayKey: "mon", weeks: "1-x", assignments: [
+            DayScheduleAssignment(slotId: "p1", subject: "physics"),
+        ])) { error in
+            XCTAssertEqual(error as? ScheduleEditError, .invalidWeeks("1-x"))
+        }
+        XCTAssertEqual(editor.schedule, before, "周次非法时不应落地")
+    }
+
+    func testApplyDayScheduleEmptyAssignmentsIsNoOp() throws {
+        var editor = try makeEditor()
+        let before = editor.schedule
+
+        XCTAssertNoThrow(try editor.applyDaySchedule(dayKey: "mon", weeks: "1-3",
+                                                     assignments: []))
+        XCTAssertEqual(editor.schedule, before)
+    }
+
+    func testApplyDayScheduleRejectsInvalidSpanWithoutMutation() throws {
+        var editor = try makeEditor()
+        let before = editor.schedule
+
+        XCTAssertThrowsError(try editor.applyDaySchedule(dayKey: "mon", weeks: "1-20", assignments: [
+            DayScheduleAssignment(slotId: "p2", subject: "math", span: 2),
+        ])) { error in
+            guard let scheduleError = error as? ScheduleError,
+                  case let .spanCrossesInterruptingBreak(dayKey, slotId, layoutId, breakId)
+                  = scheduleError else {
+                return XCTFail("期望 spanCrossesInterruptingBreak，实际: \(error)")
+            }
+            XCTAssertEqual(dayKey, "mon")
+            XCTAssertEqual(slotId, "p2")
+            XCTAssertEqual(layoutId, "regular")
+            XCTAssertEqual(breakId, "big-break")
+        }
+        XCTAssertEqual(editor.schedule, before, "连堂校验失败时不应落地")
+    }
 }

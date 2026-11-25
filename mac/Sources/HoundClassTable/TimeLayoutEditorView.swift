@@ -975,14 +975,24 @@ struct TimeLayoutEditorView: View {
         applyError = nil
     }
 
+    /// DatePicker 输入路径：允许开始时间落在任意分钟（>= 0），保持原时长并按开始时间重排。
+    /// 与后一个时间点重叠时把结束收到后者开始，至少保留 1 分钟；
+    /// 拖动路径不经过这里，仍沿用原来的邻居边界限制。
     private func setEntryStart(_ rawMinutes: Int) {
-        guard let entry = selectedEntry, let id = selectedEntryId else { return }
-        let limits = entryLimits(for: id)
-        let upper = max(0, entry.endMinutes - 5)
-        let lower = min(max(0, limits.previousEnd), upper)
-        let newStart = clamp(snapped(rawMinutes), lower, upper)
-        updateEntry(id: id) { $0.startMinutes = newStart }
-        normalizeEntries()
+        guard let id = selectedEntryId, let layout = selectedLayout else { return }
+
+        let ranges = layout.entries.map {
+            TimePointRange(id: $0.id, startMinutes: $0.startMinutes, endMinutes: $0.endMinutes)
+        }
+        let retimed = retimedTimePoints(ranges, changeStartOf: id, to: rawMinutes)
+        guard let updated = retimed.first(where: { $0.id == id }) else { return }
+
+        // 只更新这一条的起止，不在此刻重排底层数组。
+        // 输入过程中重排会让 DatePicker 所在的视图重建，导致焦点丢失、连数字都输不进去。
+        updateEntry(id: id) {
+            $0.startMinutes = updated.startMinutes
+            $0.endMinutes = updated.endMinutes
+        }
     }
 
     private func setEntryEnd(_ rawMinutes: Int) {
@@ -992,7 +1002,6 @@ struct TimeLayoutEditorView: View {
         let upper = max(lower, min(1440, limits.nextStart))
         let newEnd = clamp(snapped(rawMinutes), lower, upper)
         updateEntry(id: id) { $0.endMinutes = newEnd }
-        normalizeEntries()
     }
 
     private func updateEntry(id: String, _ transform: (inout EntryDraft) -> Void) {

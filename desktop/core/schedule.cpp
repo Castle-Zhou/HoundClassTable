@@ -13,6 +13,15 @@ namespace {
 
 const char *kDayKeys[] = { "mon", "tue", "wed", "thu", "fri", "sat", "sun" };
 
+bool isDayKey(const QString &key)
+{
+    for (const char *day : kDayKeys) {
+        if (key == QLatin1String(day))
+            return true;
+    }
+    return false;
+}
+
 QString dayKey(const QDate &date)
 {
     const int dow = date.dayOfWeek(); // 1 = 周一 .. 7 = 周日
@@ -63,6 +72,31 @@ bool parseRule(const QJsonObject &obj, Rule &out, QString *error)
             return fail(error, QStringLiteral("rule span must be an integer >= 1"));
         out.span = span;
     }
+    return true;
+}
+
+bool parseDayLayoutRule(const QJsonObject &obj, DayLayoutRule &out, QString *error)
+{
+    const QJsonValue weeksValue = obj.value(QStringLiteral("weeks"));
+    QVector<QPair<int, int>> ranges;
+    if (!weeksValue.isString() || !parseWeeks(weeksValue.toString(), ranges))
+        return fail(error, QStringLiteral("invalid dayLayouts weeks expression: %1")
+                             .arg(weeksValue.toString()));
+    out.weeks = weeksValue.toString();
+
+    if (obj.contains(QStringLiteral("weekParity"))) {
+        const QJsonValue parityValue = obj.value(QStringLiteral("weekParity"));
+        const QString parity = parityValue.toString();
+        if (!parityValue.isString()
+            || (parity != QLatin1String("odd") && parity != QLatin1String("even")))
+            return fail(error, QStringLiteral("invalid dayLayouts weekParity: %1").arg(parity));
+        out.weekParity = parity;
+    }
+
+    const QJsonValue layoutValue = obj.value(QStringLiteral("layout"));
+    if (!layoutValue.isString() || layoutValue.toString().isEmpty())
+        return fail(error, QStringLiteral("dayLayouts rule missing layout"));
+    out.layout = layoutValue.toString();
     return true;
 }
 
@@ -118,17 +152,34 @@ bool parseLayout(const QString &id, const QJsonObject &obj, TimeLayout &out, QSt
     return true;
 }
 
+bool inWeekRanges(const QVector<QPair<int, int>> &weekRanges, int week)
+{
+    for (const auto &range : weekRanges) {
+        if (week >= range.first && week <= range.second)
+            return true;
+    }
+    return false;
+}
+
 bool matchesRule(const Rule &rule, int week)
 {
     if (rule.parity == WeekParity::Odd && week % 2 == 0)
         return false;
     if (rule.parity == WeekParity::Even && week % 2 != 0)
         return false;
-    for (const auto &range : rule.weekRanges) {
-        if (week >= range.first && week <= range.second)
-            return true;
-    }
-    return false;
+    return inWeekRanges(rule.weekRanges, week);
+}
+
+bool matchesDayLayoutRule(const DayLayoutRule &rule, int week)
+{
+    if (rule.weekParity == QLatin1String("odd") && week % 2 == 0)
+        return false;
+    if (rule.weekParity == QLatin1String("even") && week % 2 != 0)
+        return false;
+    QVector<QPair<int, int>> weekRanges;
+    if (!parseWeeks(rule.weeks, weekRanges)) // 解析阶段已校验；此处仅防御
+        return false;
+    return inWeekRanges(weekRanges, week);
 }
 
 // 由命中规则为一节课生成结果；blockStart 是连堂起点（非连堂时等于 slot）。
@@ -316,6 +367,40 @@ bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error)
         return fail(error, QStringLiteral("meta.defaultTimeLayout not found: %1")
                              .arg(out.defaultTimeLayout));
 
+    out.dayLayouts.clear();
+    if (root.contains(QStringLiteral("dayLayouts"))) {
+        const QJsonValue dayLayoutsValue = root.value(QStringLiteral("dayLayouts"));
+        if (!dayLayoutsValue.isObject())
+            return fail(error, QStringLiteral("dayLayouts must be an object"));
+        const QJsonObject dayLayoutsObj = dayLayoutsValue.toObject();
+        for (auto dayIt = dayLayoutsObj.begin(); dayIt != dayLayoutsObj.end(); ++dayIt) {
+            if (!isDayKey(dayIt.key()))
+                return fail(error, QStringLiteral("invalid dayLayouts day key: %1")
+                                     .arg(dayIt.key()));
+            if (!dayIt.value().isArray())
+                return fail(error, QStringLiteral("dayLayouts.%1 must be an array")
+                                     .arg(dayIt.key()));
+
+            QVector<DayLayoutRule> rules;
+            const QJsonArray ruleArray = dayIt.value().toArray();
+            rules.reserve(ruleArray.size());
+            for (const QJsonValue &ruleValue : ruleArray) {
+                if (!ruleValue.isObject())
+                    return fail(error, QStringLiteral(
+                        "dayLayouts.%1 rules must be objects").arg(dayIt.key()));
+                DayLayoutRule rule;
+                if (!parseDayLayoutRule(ruleValue.toObject(), rule, error))
+                    return false;
+                if (!out.timeLayouts.contains(rule.layout))
+                    return fail(error, QStringLiteral(
+                        "dayLayouts.%1 references unknown layout: %2")
+                        .arg(dayIt.key(), rule.layout));
+                rules.append(rule);
+            }
+            out.dayLayouts.insert(dayIt.key(), rules);
+        }
+    }
+
     out.subjects.clear();
     const QJsonObject subjects = root.value(QStringLiteral("subjects")).toObject();
     for (auto it = subjects.begin(); it != subjects.end(); ++it) {
@@ -365,19 +450,33 @@ int weekNumber(const QDateTime &at, const QDate &semesterStart)
     return static_cast<int>(days / 7) + 1;
 }
 
+QString layoutIdFor(const Schedule &schedule, const QString &dayKey, int week)
+{
+    const auto it = schedule.dayLayouts.constFind(dayKey);
+    if (it != schedule.dayLayouts.constEnd()) {
+        for (const DayLayoutRule &rule : *it) {
+            if (matchesDayLayoutRule(rule, week))
+                return rule.layout;
+        }
+    }
+    return schedule.defaultTimeLayout;
+}
+
 CurrentAndNext currentAndNext(const Schedule &schedule, const QDateTime &at,
                               const QString &layoutId)
 {
     CurrentAndNext result;
     result.week = weekNumber(at, schedule.semesterStart);
 
-    const QString activeLayoutId = layoutId.isEmpty() ? schedule.defaultTimeLayout : layoutId;
+    const QString todayKey = dayKey(at.date());
+    const QString activeLayoutId =
+        layoutId.isEmpty() ? layoutIdFor(schedule, todayKey, result.week) : layoutId;
     const auto layoutIt = schedule.timeLayouts.constFind(activeLayoutId);
     if (layoutIt == schedule.timeLayouts.constEnd())
         return result;
 
     const QVector<TimeEntry> &entries = layoutIt.value().entries;
-    const QHash<QString, QVector<Rule>> dayGrid = schedule.grid.value(dayKey(at.date()));
+    const QHash<QString, QVector<Rule>> dayGrid = schedule.grid.value(todayKey);
     const QTime t = at.time();
 
     // class 时间点的序号（跳过 break），覆盖范围按该序号计算。

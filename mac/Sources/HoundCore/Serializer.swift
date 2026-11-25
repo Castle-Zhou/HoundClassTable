@@ -2,18 +2,23 @@ import Foundation
 
 /// 将课表序列化为确定性的 JSONC 文本。
 ///
-/// 顶层字段顺序固定为 formatVersion、meta、timeLayouts、subjects、grid；
-/// timeLayouts 与 subjects 的 key 排序输出，grid 按 mon...sun 排列、星期内按
-/// 默认时间表中 class 时间点的顺序排列，只输出有非空规则的格子。
+/// 顶层字段顺序固定为 formatVersion、meta、timeLayouts、dayLayouts、subjects、grid；
+/// timeLayouts 与 subjects 的 key 排序输出，dayLayouts 按 mon...sun 排列且规则保持
+/// 数组顺序，grid 按 mon...sun 排列、星期内按默认时间表中 class 时间点的顺序排列，
+/// 只输出有非空规则的格子与有规则的 dayLayouts 日期。
 /// 可省略的默认值（span == 1、weekParity/teacher/location 为 nil）不会写出；
 /// break 的 interruptsSpan 始终显式写出，因此 parse → serialize → parse 稳定。
 public func serializeSchedule(_ schedule: Schedule) -> String {
-    let sections = [
+    var sections = [
         metaSection(schedule),
         timeLayoutsSection(schedule),
-        subjectsSection(schedule),
-        gridSection(schedule),
     ]
+    let dayLayoutsLines = dayLayoutsSection(schedule)
+    if !dayLayoutsLines.isEmpty {
+        sections.append(dayLayoutsLines)
+    }
+    sections.append(subjectsSection(schedule))
+    sections.append(gridSection(schedule))
 
     var lines = [
         "// HoundClassTable 课表",
@@ -63,6 +68,38 @@ private func timeLayoutsSection(_ schedule: Schedule) -> [String] {
             block[block.count - 1] += ","
         }
         lines.append(contentsOf: block)
+    }
+    lines.append("  }")
+    return lines
+}
+
+private func dayLayoutsSection(_ schedule: Schedule) -> [String] {
+    let dayOrder = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    let knownDays = Set(dayOrder)
+    var orderedDays = dayOrder.filter { !(schedule.dayLayouts[$0] ?? []).isEmpty }
+    orderedDays += schedule.dayLayouts.keys
+        .filter { !knownDays.contains($0) && !(schedule.dayLayouts[$0] ?? []).isEmpty }
+        .sorted()
+
+    guard !orderedDays.isEmpty else { return [] }
+
+    var lines = ["  // 按星期选择时间表", "  \"dayLayouts\": {"]
+    for (dayIndex, day) in orderedDays.enumerated() {
+        guard let rules = schedule.dayLayouts[day], !rules.isEmpty else { continue }
+
+        var dayLines = ["    \(jsonQuoted(day)): ["]
+        for (index, rule) in rules.enumerated() {
+            var line = "      \(dayLayoutRuleObject(rule))"
+            if index < rules.count - 1 {
+                line += ","
+            }
+            dayLines.append(line)
+        }
+        dayLines.append("    ]")
+        if dayIndex < orderedDays.count - 1 {
+            dayLines[dayLines.count - 1] += ","
+        }
+        lines.append(contentsOf: dayLines)
     }
     lines.append("  }")
     return lines
@@ -238,6 +275,15 @@ private func ruleObject(_ rule: Schedule.Rule) -> String {
     if let span = rule.span, span != 1 {
         fields.append("\"span\": \(span)")
     }
+    return "{ " + fields.joined(separator: ", ") + " }"
+}
+
+private func dayLayoutRuleObject(_ rule: Schedule.DayLayoutRule) -> String {
+    var fields = ["\"weeks\": \(jsonQuoted(rule.weeks))"]
+    if let parity = rule.weekParity {
+        fields.append("\"weekParity\": \(jsonQuoted(parity))")
+    }
+    fields.append("\"layout\": \(jsonQuoted(rule.layout))")
     return "{ " + fields.joined(separator: ", ") + " }"
 }
 

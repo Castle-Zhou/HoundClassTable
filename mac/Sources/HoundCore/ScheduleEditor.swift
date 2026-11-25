@@ -1,5 +1,32 @@
 import Foundation
 
+/// 快速排课的单块分配：从 `slotId` 起的连续 `span` 个 class 时间点设为 `subject`。
+public struct DayScheduleAssignment: Equatable {
+    public var slotId: String
+    public var subject: String
+    /// 连堂节数；省略或 <= 1 表示单节。
+    public var span: Int?
+
+    public init(slotId: String, subject: String, span: Int? = nil) {
+        self.slotId = slotId
+        self.subject = subject
+        self.span = span
+    }
+}
+
+/// 科目编辑请求：originalId 为 nil 表示新建；否则表示把原 id 改名为 newId。
+public struct SubjectChange: Equatable {
+    public var originalId: String?
+    public var newId: String
+    public var subject: Schedule.Subject
+
+    public init(originalId: String?, newId: String, subject: Schedule.Subject) {
+        self.originalId = originalId
+        self.newId = newId
+        self.subject = subject
+    }
+}
+
 /// 可测试的课表编辑辅助：每次修改都先写入副本，校验通过后才落地。
 /// 失败时 `schedule` 保持原值，调用方可以直接展示错误并继续使用旧课表。
 public struct ScheduleEditor {
@@ -7,6 +34,77 @@ public struct ScheduleEditor {
 
     public init(schedule: Schedule) {
         self.schedule = schedule
+    }
+
+    /// 批量应用科目新增/改名/字段修改，并把 grid 中引用的旧 id 迁移到新 id。
+    /// 支持 id 互换；所有修改一次性校验，失败不落地。
+    public mutating func applySubjectChanges(_ changes: [SubjectChange]) throws {
+        var updated = schedule
+        var normalized: [(originalId: String?, newId: String, subject: Schedule.Subject)] = []
+        var seenNewIds = Set<String>()
+
+        for change in changes {
+            let newId = change.newId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !newId.isEmpty else {
+                throw ScheduleEditError.invalidSubjectId(change.newId)
+            }
+            if let originalId = change.originalId,
+               updated.subjects[originalId] == nil {
+                throw ScheduleEditError.unknownSubject(originalId)
+            }
+            guard seenNewIds.insert(newId).inserted else {
+                throw ScheduleEditError.duplicateSubjectId(newId)
+            }
+            normalized.append((change.originalId, newId, change.subject))
+        }
+
+        // 先从可用 id 池里移除所有被改名的旧 id，再检查新 id 是否冲突。
+        var finalIds = Set(updated.subjects.keys)
+        for change in normalized {
+            if let originalId = change.originalId {
+                finalIds.remove(originalId)
+            }
+        }
+        for change in normalized {
+            guard finalIds.insert(change.newId).inserted else {
+                throw ScheduleEditError.duplicateSubjectId(change.newId)
+            }
+        }
+
+        var mapping: [String: String] = [:]
+        for change in normalized {
+            if let originalId = change.originalId, originalId != change.newId {
+                mapping[originalId] = change.newId
+            }
+        }
+
+        for change in normalized {
+            if let originalId = change.originalId {
+                updated.subjects.removeValue(forKey: originalId)
+            }
+        }
+        for change in normalized {
+            updated.subjects[change.newId] = change.subject
+        }
+
+        if !mapping.isEmpty {
+            for dayKey in updated.grid.keys {
+                guard var cells = updated.grid[dayKey] else { continue }
+                for slotId in cells.keys {
+                    guard var rules = cells[slotId] else { continue }
+                    for index in rules.indices {
+                        if let mapped = mapping[rules[index].subject] {
+                            rules[index].subject = mapped
+                        }
+                    }
+                    cells[slotId] = rules
+                }
+                updated.grid[dayKey] = cells
+            }
+        }
+
+        try validateSchedule(updated)
+        schedule = updated
     }
 
     /// 覆盖某天某时间点的完整规则数组；空数组表示删除该格子。
@@ -24,6 +122,30 @@ public struct ScheduleEditor {
             }
         } else {
             updated.grid[dayKey, default: [:]][slotId] = rules
+        }
+        try validateSchedule(updated)
+        schedule = updated
+    }
+
+    /// 快速排课：给某天的多个时间点批量插入目标周次的规则。
+    ///
+    /// 每条分配都会在对应格子的规则数组最前面插入 `{weeks, subject, span}`，
+    /// 因此目标周次优先命中新安排，其余周次仍回退到原有规则。
+    /// 空分配为无操作；所有修改先在副本上完成，再统一 `validateSchedule`，
+    /// 校验失败时 `schedule` 保持不变。
+    public mutating func applyDaySchedule(dayKey: String, weeks: String,
+                                          assignments: [DayScheduleAssignment]) throws {
+        let spec = weeks.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = try parseWeeksStrict(spec)
+        guard !assignments.isEmpty else { return }
+
+        var updated = schedule
+        for assignment in assignments {
+            let span = assignment.span.flatMap { $0 > 1 ? $0 : nil }
+            let rule = Schedule.Rule(weeks: spec, subject: assignment.subject, span: span)
+            var rules = updated.grid[dayKey]?[assignment.slotId] ?? []
+            rules.insert(rule, at: 0)
+            updated.grid[dayKey, default: [:]][assignment.slotId] = rules
         }
         try validateSchedule(updated)
         schedule = updated
@@ -77,4 +199,56 @@ public struct ScheduleEditor {
             }
         }
     }
+}
+
+/// 以自午夜起的分钟数表示的时间点起止，供纯函数形式的时间重排使用。
+public struct TimePointRange: Equatable {
+    public var id: String
+    public var startMinutes: Int
+    public var endMinutes: Int
+
+    public init(id: String, startMinutes: Int, endMinutes: Int) {
+        self.id = id
+        self.startMinutes = startMinutes
+        self.endMinutes = endMinutes
+    }
+}
+
+/// 修改某个时间点的开始时间（DatePicker 输入路径）：
+/// 新开始不早于 0，保持原时长并按开始时间稳定重排；
+/// 若结束越过新顺序中后一个时间点的开始，则把结束收到后者开始，
+/// 并保证至少比开始晚 1 分钟。未找到 `id` 时原样返回。
+public func retimedTimePoints(_ points: [TimePointRange], changeStartOf id: String,
+                              to newStartMinutes: Int) -> [TimePointRange] {
+    guard let index = points.firstIndex(where: { $0.id == id }) else { return points }
+
+    var updated = points
+    let duration = max(1, points[index].endMinutes - points[index].startMinutes)
+    var start = max(0, newStartMinutes)
+    // 结束不能超过 23:59；若已无空间，回退一分钟保证 1 分钟的正时长。
+    var end = min(start + duration, 1439)
+    if end <= start {
+        start = min(start, 1438)
+        end = start + 1
+    }
+    updated[index].startMinutes = start
+    updated[index].endMinutes = end
+
+    // 稳定排序：开始时间相同的条目保持原有先后。
+    updated = updated.enumerated()
+        .sorted { lhs, rhs in
+            if lhs.element.startMinutes != rhs.element.startMinutes {
+                return lhs.element.startMinutes < rhs.element.startMinutes
+            }
+            return lhs.offset < rhs.offset
+        }
+        .map(\.element)
+
+    guard let newIndex = updated.firstIndex(where: { $0.id == id }),
+          newIndex + 1 < updated.count else { return updated }
+    let nextStart = updated[newIndex + 1].startMinutes
+    if updated[newIndex].endMinutes > nextStart {
+        updated[newIndex].endMinutes = max(updated[newIndex].startMinutes + 1, nextStart)
+    }
+    return updated
 }
