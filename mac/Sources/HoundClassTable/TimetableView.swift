@@ -9,6 +9,7 @@ struct TimetableView: View {
 
     @State private var editingCell: CellEditContext?
     @State private var showingSubjectManager = false
+    @State private var showingTimeLayoutEditor = false
 
     private static let dayKeys = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
@@ -116,6 +117,16 @@ struct TimetableView: View {
             .buttonStyle(.bordered)
             .sheet(isPresented: $showingSubjectManager) {
                 SubjectManagerView(model: model)
+            }
+
+            Button {
+                showingTimeLayoutEditor = true
+            } label: {
+                Label("时间表", systemImage: "clock")
+            }
+            .buttonStyle(.bordered)
+            .sheet(isPresented: $showingTimeLayoutEditor) {
+                TimeLayoutEditorView(model: model)
             }
         }
     }

@@ -5,8 +5,8 @@ import Foundation
 /// 顶层字段顺序固定为 formatVersion、meta、timeLayouts、subjects、grid；
 /// timeLayouts 与 subjects 的 key 排序输出，grid 按 mon...sun 排列、星期内按
 /// 默认时间表中 class 时间点的顺序排列，只输出有非空规则的格子。
-/// 可省略的默认值（span == 1、weekParity/teacher/location 为 nil、
-/// interruptsSpan 为 true）不会写出，因此 parse → serialize → parse 稳定。
+/// 可省略的默认值（span == 1、weekParity/teacher/location 为 nil）不会写出；
+/// break 的 interruptsSpan 始终显式写出，因此 parse → serialize → parse 稳定。
 public func serializeSchedule(_ schedule: Schedule) -> String {
     let sections = [
         metaSection(schedule),
@@ -205,8 +205,9 @@ private func timeEntryObject(_ entry: Schedule.TimeEntry) -> String {
         "\"start\": \(jsonQuoted(entry.start))",
         "\"end\": \(jsonQuoted(entry.end))",
     ]
-    if entry.interruptsSpan == false {
-        fields.append("\"interruptsSpan\": false")
+    if entry.type == .`break` {
+        // 课间是否打断连堂是显式配置：break 总是写出该字段。
+        fields.append("\"interruptsSpan\": \(entry.interruptsSpan ?? true)")
     }
     return "{ " + fields.joined(separator: ", ") + " }"
 }

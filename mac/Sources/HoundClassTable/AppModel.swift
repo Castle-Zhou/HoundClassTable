@@ -295,10 +295,26 @@ final class AppModel: ObservableObject {
         refreshNow()
     }
 
+    /// 替换整套时间表并切换默认时间表；校验失败时抛错且不落地。
+    func replaceTimeLayouts(_ layouts: [String: Schedule.TimeLayout],
+                            defaultLayoutId: String) throws {
+        var editor = ScheduleEditor(schedule: try editableSchedule())
+        try editor.replaceTimeLayouts(layouts, defaultLayoutId: defaultLayoutId)
+        schedule = editor.schedule
+        isDirty = true
+        refreshNow()
+    }
+
     /// 某科目在全部格子规则中的引用条数。
     func referenceCount(forSubject id: String) -> Int {
         guard let schedule else { return 0 }
         return ScheduleEditor(schedule: schedule).referenceCount(forSubject: id)
+    }
+
+    /// 某时间点在全部格子规则中的引用条数。
+    func referenceCount(forEntryId id: String) -> Int {
+        guard let schedule else { return 0 }
+        return ScheduleEditor(schedule: schedule).referenceCount(forEntryId: id)
     }
 
     /// 从该节起最多能连续覆盖多少个 class 时间点，用于连堂 Stepper 的上限。

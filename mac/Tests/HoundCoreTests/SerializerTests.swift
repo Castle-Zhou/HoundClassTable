@@ -52,7 +52,7 @@ final class SerializerTests: XCTestCase {
             "{",
         ])
         XCTAssertTrue(serialized.contains("\"interruptsSpan\": false"))
-        XCTAssertFalse(serialized.contains("\"interruptsSpan\": true"))
+        XCTAssertTrue(serialized.contains("\"interruptsSpan\": true"))
         XCTAssertFalse(serialized.contains("\"span\": 1"))
         XCTAssertTrue(serialized.contains("\"span\": 2"))
         XCTAssertFalse(serialized.contains("\"p4\": []"), "空规则格子不应输出")
@@ -115,7 +115,7 @@ final class SerializerTests: XCTestCase {
         XCTAssertTrue(serialized.contains("\"span\": 2"))
         XCTAssertFalse(serialized.contains("\"span\": 1"))
         XCTAssertTrue(serialized.contains("\"interruptsSpan\": false"))
-        XCTAssertFalse(serialized.contains("\"interruptsSpan\": true"))
+        XCTAssertTrue(serialized.contains("\"interruptsSpan\": true"))
     }
 
     func testDeterministicOrderingAndDefaultOmission() throws {

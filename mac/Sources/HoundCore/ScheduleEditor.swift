@@ -29,6 +29,19 @@ public struct ScheduleEditor {
         schedule = updated
     }
 
+    /// 替换整套时间表与默认时间表 id；校验失败时不落地。
+    ///
+    /// 会触发 `validateSchedule`，因此 `defaultLayoutId` 必须存在于 `layouts`，
+    /// 且现有 grid 中所有 `span > 1` 的规则都必须在新时间表中依然成立。
+    public mutating func replaceTimeLayouts(_ layouts: [String: Schedule.TimeLayout],
+                                            defaultLayoutId: String) throws {
+        var updated = schedule
+        updated.timeLayouts = layouts
+        updated.meta.defaultTimeLayout = defaultLayoutId
+        try validateSchedule(updated)
+        schedule = updated
+    }
+
     /// 新增或覆盖科目。
     public mutating func upsertSubject(id: String, subject: Schedule.Subject) throws {
         var updated = schedule
@@ -47,6 +60,13 @@ public struct ScheduleEditor {
         updated.subjects.removeValue(forKey: id)
         try validateSchedule(updated)
         schedule = updated
+    }
+
+    /// 统计所有星期、所有格子中以该时间点 id 为 key 的规则条数。
+    public func referenceCount(forEntryId id: String) -> Int {
+        schedule.grid.values.reduce(0) { dayTotal, cells in
+            dayTotal + (cells[id]?.count ?? 0)
+        }
     }
 
     /// 统计所有星期、所有格子中引用该科目的规则条数。
