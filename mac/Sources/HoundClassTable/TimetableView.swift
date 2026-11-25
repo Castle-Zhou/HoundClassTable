@@ -248,7 +248,7 @@ struct TimetableView: View {
 
     private static let timeColumnWidth: CGFloat = 76
     private static let minimumDayWidth: CGFloat = 96
-    private static let headerHeight: CGFloat = 34
+    private static let headerHeight: CGFloat = 46
     private static let rowHeight: CGFloat = 76
 
     /// 当前时间表中参与 grid 的节次（break 不显示为行）。
@@ -300,22 +300,62 @@ struct TimetableView: View {
     }
 
     private func weekdayHeaderCell(key: String, label: String) -> some View {
-        HStack(spacing: 4) {
-            Text(label)
-                .font(.callout.bold())
-            if key == todayKey {
-                Text("今天")
-                    .font(.caption2.bold())
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(.tint.opacity(0.18), in: Capsule())
+        // 只有显示的是当前周时，才把实际今天标出来。
+        let isCurrentWeek = model.displayWeek == model.now?.week
+        let isToday = isCurrentWeek && key == todayKey
+
+        return VStack(spacing: 1) {
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(.callout.bold())
+                if isToday {
+                    Text("今天")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(.tint.opacity(0.18), in: Capsule())
+                }
             }
+            Text(dateLabel(for: key))
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
         .frame(height: Self.headerHeight)
-        .background(.quaternary.opacity(key == todayKey ? 0.9 : 0.4))
+        .background(.quaternary.opacity(isToday ? 0.9 : 0.4))
         .overlay(alignment: .leading) { verticalDivider }
         .overlay(alignment: .bottom) { horizontalDivider }
+    }
+
+    /// 当前显示周中该星期对应的日期，格式 M/d。
+    private func dateLabel(for dayKey: String) -> String {
+        guard let rawStart = model.schedule?.meta.semesterStart,
+              let start = Self.semesterStartDate(from: rawStart),
+              let index = Self.dayKeys.firstIndex(of: dayKey)
+        else { return "" }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let offset = (model.displayWeek - 1) * 7 + index
+        guard let date = calendar.date(byAdding: .day, value: offset, to: start) else {
+            return ""
+        }
+        return Self.headerDateFormatter.string(from: date)
+    }
+
+    private static let headerDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M/d"
+        return formatter
+    }()
+
+    private static func semesterStartDate(from value: String) -> Date? {
+        let parts = value.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
     private var timeColumn: some View {

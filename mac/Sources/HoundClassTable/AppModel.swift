@@ -2,12 +2,17 @@ import Combine
 import Foundation
 import HoundCore
 
-/// 今日某时间点的展示数据。
-struct TodayEntry: Identifiable {
-    /// 时间点 id。
+/// 今日的一个课程块（连堂只出现一次）。
+struct TodayBlock: Identifiable {
+    /// 连堂起点的时间点 id。
     let id: String
-    let timeEntry: Schedule.TimeEntry
+    let start: String
+    let end: String
+    /// “第3节”或“第3-4节”。
+    let title: String
     let entry: ClassEntry
+    let subject: Schedule.Subject?
+    let isCurrent: Bool
 }
 
 /// 课表尚未加载时的编辑失败原因。
@@ -245,18 +250,37 @@ final class AppModel: ObservableObject {
         return digits.isEmpty ? nil : digits
     }
 
-    /// 今天的课程（按当前时间表的 class entry 顺序，包含已结束的课）。
-    var todayEntries: [TodayEntry] {
+    /// 今天的课程块（连堂合并为一项，按开始时间排序）。
+    var todayBlocks: [TodayBlock] {
         guard let schedule, let now, let layout = timeLayout else { return [] }
         let instant = ScheduleInstant(date: Date(), timeZone: .current)
-        return layout.entries.compactMap { timeEntry in
-            guard timeEntry.type == .`class`,
-                  let entry = resolveEntry(schedule: schedule, dayKey: instant.weekdayKey,
+        var seen = Set<String>()
+        var result: [TodayBlock] = []
+
+        for timeEntry in layout.entries where timeEntry.type == .`class` {
+            guard let entry = resolveEntry(schedule: schedule, dayKey: instant.weekdayKey,
                                            slotId: timeEntry.id, week: now.week,
-                                           layoutId: schedule.meta.defaultTimeLayout)
-            else { return nil }
-            return TodayEntry(id: timeEntry.id, timeEntry: timeEntry, entry: entry)
+                                           layoutId: schedule.meta.defaultTimeLayout),
+                  seen.insert(entry.blockStart).inserted
+            else { continue }
+
+            let slots = blockSlots(for: entry)
+            let start = layout.entries.first(where: { $0.id == slots.first })?.start
+                ?? timeEntry.start
+            let end = layout.entries.first(where: { $0.id == slots.last })?.end
+                ?? timeEntry.end
+            result.append(TodayBlock(
+                id: entry.blockStart,
+                start: start,
+                end: end,
+                title: blockTitle(for: entry),
+                entry: entry,
+                subject: subject(for: entry),
+                isCurrent: now.current?.blockStart == entry.blockStart
+            ))
         }
+
+        return result.sorted { $0.start < $1.start }
     }
 
     /// 菜单栏标题：正在上课时显示科目名（连堂时带块范围），否则显示“课表”。

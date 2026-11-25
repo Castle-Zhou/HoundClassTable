@@ -1,33 +1,27 @@
+import AppKit
 import HoundCore
 import SwiftUI
 
 /// 菜单栏下拉内容：今日课程与常用操作。
+/// 使用系统菜单样式；课程行是普通 Button，左侧用彩色圆点标识科目。
 struct MenuBarContent: View {
     @ObservedObject var model: AppModel
     @ObservedObject var bar: BarPanelController
     let mainWindow: MainWindowController
 
     var body: some View {
-        if let error = model.loadError {
-            Text(error)
-        }
-
         Section("今天 · 第 \(model.now?.week ?? 1) 周") {
-            if model.todayEntries.isEmpty {
+            if model.todayBlocks.isEmpty {
                 Text("今天没有课")
             } else {
-                ForEach(model.todayEntries) { item in
-                    HStack {
-                        Text("\(item.timeEntry.start)  \(model.subject(for: item.entry)?.name ?? item.entry.subject)")
-                        if item.entry.span > 1 {
-                            Text(model.blockTitle(for: item.entry))
-                                .foregroundStyle(.secondary)
-                        }
-                        if item.entry.slot == model.now?.current?.slot {
-                            Text("正在上")
-                        }
-                        if let location = item.entry.location, !location.isEmpty {
-                            Text("· \(location)")
+                ForEach(model.todayBlocks) { block in
+                    Button {
+                        mainWindow.show()
+                    } label: {
+                        Label {
+                            Text(courseTitle(block))
+                        } icon: {
+                            Image(nsImage: colorDot(block.subject?.color ?? "#8E8E93", filled: block.isCurrent))
                         }
                     }
                 }
@@ -37,7 +31,7 @@ struct MenuBarContent: View {
         Divider()
 
         Button("显示主窗口") {
-            openMainWindow()
+            mainWindow.show()
         }
         Button(bar.isVisible ? "隐藏悬浮 Bar" : "显示悬浮 Bar") {
             bar.toggle()
@@ -56,7 +50,37 @@ struct MenuBarContent: View {
         }
     }
 
-    private func openMainWindow() {
-        mainWindow.show()
+    /// 单行菜单项标题：时间段 + 科目 + 节次 + 教室，正在上时追加标记。
+    private func courseTitle(_ block: TodayBlock) -> String {
+        let name = block.subject?.name ?? block.entry.subject
+        var title = "\(block.start)–\(block.end)  \(name) · \(block.title)"
+        if let location = block.entry.location, !location.isEmpty {
+            title += " · \(location)"
+        }
+        if block.isCurrent {
+            title += " · 正在上"
+        }
+        return title
+    }
+
+    /// 生成非模板的科目色圆点：正在上为实心，其他为空心圆环。
+    private func colorDot(_ hex: String, filled: Bool) -> NSImage {
+        let size = NSSize(width: 10, height: 10)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        let color = NSColor(Color(hex: hex)).usingColorSpace(.sRGB) ?? .systemGray
+        let rect = NSRect(x: 1, y: 1, width: 8, height: 8)
+        let path = NSBezierPath(ovalIn: rect)
+        if filled {
+            color.setFill()
+            path.fill()
+        } else {
+            color.setStroke()
+            path.lineWidth = 1.5
+            path.stroke()
+        }
+        image.unlockFocus()
+        image.isTemplate = false
+        return image
     }
 }
