@@ -55,6 +55,14 @@ bool parseRule(const QJsonObject &obj, Rule &out, QString *error)
 
     if (obj.contains(QStringLiteral("location")))
         out.location = obj.value(QStringLiteral("location")).toString();
+
+    if (obj.contains(QStringLiteral("span"))) {
+        const QJsonValue spanValue = obj.value(QStringLiteral("span"));
+        const int span = spanValue.toInt(-1); // 非整数 / 超出 int 范围时返回 -1
+        if (!spanValue.isDouble() || span < 1)
+            return fail(error, QStringLiteral("rule span must be an integer >= 1"));
+        out.span = span;
+    }
     return true;
 }
 
@@ -94,6 +102,17 @@ bool parseLayout(const QString &id, const QJsonObject &obj, TimeLayout &out, QSt
                                  .arg(id));
         previousStart = entry.start;
 
+        // interruptsSpan 只对 break 有意义；class 上的同名字段被忽略。
+        if (entry.type == QLatin1String("break")
+            && entryObj.contains(QStringLiteral("interruptsSpan"))) {
+            const QJsonValue interruptsValue = entryObj.value(QStringLiteral("interruptsSpan"));
+            if (!interruptsValue.isBool())
+                return fail(error, QStringLiteral(
+                    "interruptsSpan must be a boolean for break %1 in layout %2")
+                    .arg(entry.id, id));
+            entry.interruptsSpan = interruptsValue.toBool();
+        }
+
         out.entries.append(entry);
     }
     return true;
@@ -112,27 +131,119 @@ bool matchesRule(const Rule &rule, int week)
     return false;
 }
 
-// 解析某格子在给定周次下的命中规则（取第一条命中），无命中返回 nullopt。
-std::optional<ClassInfo> resolveCell(const Schedule &schedule, const TimeEntry &entry,
-                                     const QVector<Rule> &cell, int week)
+// 由命中规则为一节课生成结果；blockStart 是连堂起点（非连堂时等于 slot）。
+ClassInfo makeClassInfo(const Schedule &schedule, const TimeEntry &entry, const Rule &rule,
+                        const QString &blockStart)
 {
-    for (const Rule &rule : cell) {
-        if (!matchesRule(rule, week))
+    ClassInfo info;
+    info.slot = entry.id;
+    info.slotName = entry.name;
+    info.blockStart = blockStart;
+    info.span = rule.span;
+    info.subject = rule.subjectId;
+    if (!rule.location.isNull()) {
+        info.location = rule.location; // 规则 location 优先
+    } else {
+        const auto it = schedule.subjects.constFind(rule.subjectId);
+        if (it != schedule.subjects.constEnd())
+            info.location = it->location; // 其次科目默认教室（可能也是 null）
+    }
+    return info;
+}
+
+// 覆盖解析：先从 X 之前的锚点由近到远找命中且覆盖 X 的 span 规则，
+// 否则退回 X 自己的规则（第一条命中）。classEntries 只含 class 时间点。
+std::optional<ClassInfo> resolveClass(const Schedule &schedule,
+                                      const QVector<const TimeEntry *> &classEntries,
+                                      const QHash<QString, QVector<Rule>> &dayGrid,
+                                      int targetOrdinal, int week)
+{
+    const TimeEntry &target = *classEntries.at(targetOrdinal);
+
+    for (int anchorOrdinal = targetOrdinal - 1; anchorOrdinal >= 0; --anchorOrdinal) {
+        const TimeEntry &anchor = *classEntries.at(anchorOrdinal);
+        const auto it = dayGrid.constFind(anchor.id);
+        if (it == dayGrid.constEnd())
             continue;
-        ClassInfo info;
-        info.slot = entry.id;
-        info.slotName = entry.name;
-        info.subject = rule.subjectId;
-        if (!rule.location.isNull()) {
-            info.location = rule.location; // 规则 location 优先
-        } else {
-            const auto it = schedule.subjects.constFind(rule.subjectId);
-            if (it != schedule.subjects.constEnd())
-                info.location = it->location; // 其次科目默认教室（可能也是 null）
+        for (const Rule &rule : *it) {
+            if (rule.span < 2 || !matchesRule(rule, week))
+                continue;
+            if (targetOrdinal - anchorOrdinal >= rule.span)
+                continue; // 该规则不覆盖 X
+            return makeClassInfo(schedule, target, rule, anchor.id);
         }
-        return info;
+    }
+
+    const auto it = dayGrid.constFind(target.id);
+    if (it != dayGrid.constEnd()) {
+        for (const Rule &rule : *it) {
+            if (!matchesRule(rule, week))
+                continue;
+            return makeClassInfo(schedule, target, rule, target.id);
+        }
     }
     return std::nullopt;
+}
+
+// 校验每条 span > 1 的规则在每一套时间表中都成立。
+bool validateSpanRules(const Schedule &schedule, QString *error)
+{
+    for (auto dayIt = schedule.grid.constBegin(); dayIt != schedule.grid.constEnd(); ++dayIt) {
+        const QHash<QString, QVector<Rule>> &cells = dayIt.value();
+        for (auto cellIt = cells.constBegin(); cellIt != cells.constEnd(); ++cellIt) {
+            for (const Rule &rule : cellIt.value()) {
+                if (rule.span <= 1)
+                    continue;
+                for (auto layoutIt = schedule.timeLayouts.constBegin();
+                     layoutIt != schedule.timeLayouts.constEnd(); ++layoutIt) {
+                    const QString &layoutId = layoutIt.key();
+                    const QVector<TimeEntry> &entries = layoutIt.value().entries;
+
+                    int anchorIndex = -1;
+                    for (int i = 0; i < entries.size(); ++i) {
+                        if (entries.at(i).id == cellIt.key()) {
+                            anchorIndex = i;
+                            break;
+                        }
+                    }
+                    if (anchorIndex < 0)
+                        return fail(error, QStringLiteral(
+                            "span rule anchor %1 (day %2, span %3) is missing in layout %4")
+                            .arg(cellIt.key(), dayIt.key(), QString::number(rule.span), layoutId));
+                    if (entries.at(anchorIndex).type != QLatin1String("class"))
+                        return fail(error, QStringLiteral(
+                            "span rule anchor %1 (day %2) is not a class entry in layout %3")
+                            .arg(cellIt.key(), dayIt.key(), layoutId));
+
+                    int classCount = 0;
+                    int lastClassIndex = -1;
+                    for (int i = anchorIndex; i < entries.size(); ++i) {
+                        if (entries.at(i).type != QLatin1String("class"))
+                            continue;
+                        if (++classCount == rule.span) {
+                            lastClassIndex = i;
+                            break;
+                        }
+                    }
+                    if (lastClassIndex < 0)
+                        return fail(error, QStringLiteral(
+                            "span rule anchor %1 (day %2, span %3) exceeds the class entries of layout %4")
+                            .arg(cellIt.key(), dayIt.key(), QString::number(rule.span), layoutId));
+
+                    for (int i = anchorIndex + 1; i < lastClassIndex; ++i) {
+                        const TimeEntry &between = entries.at(i);
+                        if (between.type == QLatin1String("break") && between.interruptsSpan) {
+                            return fail(error, QStringLiteral(
+                                "span rule anchor %1 (day %2, span %3) crosses interrupting break %4 in layout %5")
+                                .arg(cellIt.key(), dayIt.key(), QString::number(rule.span),
+                                     between.id, layoutId));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -240,6 +351,9 @@ bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error)
         out.grid.insert(dayIt.key(), cells);
     }
 
+    if (!validateSpanRules(out, error))
+        return false;
+
     return true;
 }
 
@@ -262,19 +376,35 @@ CurrentAndNext currentAndNext(const Schedule &schedule, const QDateTime &at,
     if (layoutIt == schedule.timeLayouts.constEnd())
         return result;
 
-    const TimeLayout &layout = *layoutIt;
+    const QVector<TimeEntry> &entries = layoutIt.value().entries;
     const QHash<QString, QVector<Rule>> dayGrid = schedule.grid.value(dayKey(at.date()));
     const QTime t = at.time();
 
-    auto cellFor = [&dayGrid](const QString &entryId) -> const QVector<Rule> * {
-        const auto it = dayGrid.constFind(entryId);
-        return it == dayGrid.constEnd() ? nullptr : &*it;
+    // class 时间点的序号（跳过 break），覆盖范围按该序号计算。
+    QVector<const TimeEntry *> classEntries;
+    QHash<QString, int> classOrdinals;
+    for (const TimeEntry &entry : entries) {
+        if (entry.type != QLatin1String("class"))
+            continue;
+        classOrdinals.insert(entry.id, classEntries.size());
+        classEntries.append(&entry);
+    }
+
+    auto resolveAt = [&](int ordinal) {
+        return resolveClass(schedule, classEntries, dayGrid, ordinal, result.week);
     };
 
     // 当前时段：按 entries 顺序取第一个 start <= t < end 的项。
-    for (const TimeEntry &entry : layout.entries) {
-        if (!(entry.start <= t && t < entry.end))
-            continue;
+    int currentEntryIndex = -1;
+    for (int i = 0; i < entries.size(); ++i) {
+        if (entries.at(i).start <= t && t < entries.at(i).end) {
+            currentEntryIndex = i;
+            break;
+        }
+    }
+
+    if (currentEntryIndex >= 0) {
+        const TimeEntry &entry = entries.at(currentEntryIndex);
         if (entry.type == QLatin1String("break")) {
             BreakInfo info;
             info.id = entry.id;
@@ -282,20 +412,45 @@ CurrentAndNext currentAndNext(const Schedule &schedule, const QDateTime &at,
             info.start = entry.start;
             info.end = entry.end;
             result.currentBreak = info;
-        } else if (const QVector<Rule> *cell = cellFor(entry.id)) {
-            result.current = resolveCell(schedule, entry, *cell, result.week);
+        } else {
+            const auto ordinalIt = classOrdinals.constFind(entry.id);
+            if (ordinalIt != classOrdinals.constEnd())
+                result.current = resolveAt(*ordinalIt);
         }
-        break;
     }
 
-    // 下一课：仅看今天 start 晚于当前时刻的 class entry，不跨天。
-    for (const TimeEntry &entry : layout.entries) {
-        if (entry.type != QLatin1String("class") || entry.start <= t)
-            continue;
-        const QVector<Rule> *cell = cellFor(entry.id);
-        if (!cell)
-            continue;
-        if (auto info = resolveCell(schedule, entry, *cell, result.week)) {
+    // 下一课：current 非空时从整个连堂块之后开始，否则从 t 所在 entry 之后开始；
+    // 只扫今天的 class entry，不跨天。
+    int nextFromOrdinal = -1;
+    if (result.current) {
+        const auto blockIt = classOrdinals.constFind(result.current->blockStart);
+        if (blockIt != classOrdinals.constEnd())
+            nextFromOrdinal = *blockIt + result.current->span;
+        else
+            nextFromOrdinal = classOrdinals.value(result.current->slot, -1) + 1;
+    } else {
+        int scanIndex = entries.size();
+        if (currentEntryIndex >= 0) {
+            scanIndex = currentEntryIndex + 1;
+        } else {
+            for (int i = 0; i < entries.size(); ++i) {
+                if (entries.at(i).start > t) {
+                    scanIndex = i;
+                    break;
+                }
+            }
+        }
+        for (int i = scanIndex; i < entries.size(); ++i) {
+            if (entries.at(i).type != QLatin1String("class"))
+                continue;
+            nextFromOrdinal = classOrdinals.value(entries.at(i).id, -1);
+            break;
+        }
+    }
+
+    for (int ordinal = nextFromOrdinal;
+         ordinal >= 0 && ordinal < classEntries.size(); ++ordinal) {
+        if (auto info = resolveAt(ordinal)) {
             result.next = info;
             break;
         }

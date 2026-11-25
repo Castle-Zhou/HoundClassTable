@@ -73,18 +73,25 @@ public struct ScheduleInstant: Equatable {
 
 /// 一节命中规则的课。
 public struct ClassEntry: Codable, Equatable {
-    /// 时间点 id（grid 的 key）。
+    /// 当前物理时间点 id（grid 的 key），不是连堂起点。
     public var slot: String
     /// 当前生效时间表中该 entry 的显示名。
     public var slotName: String
+    /// 连堂块起点 id；非连堂时等于 slot。
+    public var blockStart: String
+    /// 该规则覆盖的连续 class 时间点数；非连堂时为 1。
+    public var span: Int
     /// 科目 id（subjects 字典的 key）。
     public var subject: String
     /// 解析后的教室：规则 location 优先，其次科目默认，否则 null。
     public var location: String?
 
-    public init(slot: String, slotName: String, subject: String, location: String?) {
+    public init(slot: String, slotName: String, blockStart: String, span: Int,
+                subject: String, location: String?) {
         self.slot = slot
         self.slotName = slotName
+        self.blockStart = blockStart
+        self.span = span
         self.subject = subject
         self.location = location
     }
@@ -93,6 +100,8 @@ public struct ClassEntry: Codable, Equatable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(slot, forKey: .slot)
         try c.encode(slotName, forKey: .slotName)
+        try c.encode(blockStart, forKey: .blockStart)
+        try c.encode(span, forKey: .span)
         try c.encode(subject, forKey: .subject)
         try c.encode(location, forKey: .location) // 显式输出 null，不缺省
     }
@@ -181,34 +190,60 @@ public func parityMatches(_ parity: String?, week: Int) -> Bool {
     }
 }
 
-/// 取某星期某时间点在第 `week` 周命中的课。
-/// 格子内规则按序取第一条命中；subject 不在字典中按无命中处理。
-/// `slotName` 取自 `layoutId` 指定的时间表，缺省为 `meta.defaultTimeLayout`。
-public func classEntry(schedule: Schedule, dayKey: String, slotId: String, week: Int,
-                       layoutId: String? = nil) -> ClassEntry? {
-    let selectedLayoutId = layoutId ?? schedule.meta.defaultTimeLayout
-    guard let layout = schedule.timeLayouts[selectedLayoutId],
-          let timeEntry = layout.entries.first(where: { $0.id == slotId && $0.type == .`class` })
-    else { return nil }
-    return matchClassEntry(schedule: schedule, dayKey: dayKey, slotId: slotId,
-                           slotName: timeEntry.name, week: week)
+/// 规则在给定周次是否命中：weeks 区间 + 单双周过滤。
+private func ruleMatches(_ rule: Schedule.Rule, week: Int) -> Bool {
+    parseWeeks(rule.weeks).contains(where: { $0.contains(week) })
+        && parityMatches(rule.weekParity, week: week)
 }
 
-/// 按 `grid[dayKey][slotId]` 的规则匹配，不关心时间点显示名。
-private func matchClassEntry(schedule: Schedule, dayKey: String, slotId: String,
-                             slotName: String, week: Int) -> ClassEntry? {
+/// 当前时间表中按 entries 顺序排列的 class 时间点。
+private func classEntries(in layout: Schedule.TimeLayout) -> [Schedule.TimeEntry] {
+    layout.entries.filter { $0.type == .`class` }
+}
+
+/// 覆盖解析：求某天某 class 时间点在第 `week` 周的课程与连堂信息。
+///
+/// 先在 X 之前的 class 时间点中由近到远找锚点：锚点有命中当周且 span 覆盖 X 的规则时，
+/// 该规则优先于 X 自己的规则；找不到时再按数组顺序取 X 自己第一条命中的规则。
+/// `slotName` 取自 `layoutId` 指定的时间表，缺省为 `meta.defaultTimeLayout`。
+public func resolveEntry(schedule: Schedule, dayKey: String, slotId: String, week: Int,
+                         layoutId: String? = nil) -> ClassEntry? {
+    let selectedLayoutId = layoutId ?? schedule.meta.defaultTimeLayout
+    guard let layout = schedule.timeLayouts[selectedLayoutId] else { return nil }
+    let entries = classEntries(in: layout)
+    guard let x = entries.firstIndex(where: { $0.id == slotId }) else { return nil }
+    let target = entries[x]
+
+    // 更早的锚点：离 X 越近优先级越高；span = 1 的规则覆盖不到别的点
+    if x > 0 {
+        for anchorIndex in stride(from: x - 1, through: 0, by: -1) {
+            let anchor = entries[anchorIndex]
+            let distance = x - anchorIndex
+            for rule in schedule.grid[dayKey]?[anchor.id] ?? [] {
+                guard ruleMatches(rule, week: week),
+                      rule.effectiveSpan > distance,
+                      let subject = schedule.subjects[rule.subject] else { continue }
+                return ClassEntry(slot: slotId, slotName: target.name,
+                                  blockStart: anchor.id, span: rule.effectiveSpan,
+                                  subject: rule.subject,
+                                  location: rule.location ?? subject.location)
+            }
+        }
+    }
+
+    // X 自己的规则：span 规则未命中的周次由这里生效
     for rule in schedule.grid[dayKey]?[slotId] ?? [] {
-        guard parseWeeks(rule.weeks).contains(where: { $0.contains(week) }),
-              parityMatches(rule.weekParity, week: week),
+        guard ruleMatches(rule, week: week),
               let subject = schedule.subjects[rule.subject] else { continue }
-        return ClassEntry(slot: slotId, slotName: slotName, subject: rule.subject,
-                          location: rule.location ?? subject.location)
+        return ClassEntry(slot: slotId, slotName: target.name,
+                          blockStart: slotId, span: rule.effectiveSpan,
+                          subject: rule.subject, location: rule.location ?? subject.location)
     }
     return nil
 }
 
 /// 按 docs/format.md 的判定语义求值某时刻的周次、当前课、当前休息时段与下一课：
-/// 起点闭终点开、规则按序取第一条命中、下一课不跨天、location 覆盖链。
+/// 起点闭终点开、覆盖解析、下一课跳过当前连堂块且不跨天、location 覆盖链。
 /// `layoutId` 缺省时使用 `meta.defaultTimeLayout`。
 public func currentAndNext(schedule: Schedule, at instant: ScheduleInstant,
                            layoutId: String? = nil) -> NowResult {
@@ -219,6 +254,8 @@ public func currentAndNext(schedule: Schedule, at instant: ScheduleInstant,
     guard let layout = schedule.timeLayouts[selectedLayoutId] else {
         return NowResult(week: week, current: nil, currentBreak: nil, next: nil)
     }
+
+    let entries = classEntries(in: layout)
 
     // 当前时段：按 entries 顺序取第一个 start <= t < end 的项（起点闭、终点开）
     var current: ClassEntry?
@@ -231,22 +268,39 @@ public func currentAndNext(schedule: Schedule, at instant: ScheduleInstant,
             currentBreak = BreakEntry(id: entry.id, name: entry.name,
                                       start: entry.start, end: entry.end)
         case .`class`:
-            current = matchClassEntry(schedule: schedule, dayKey: instant.weekdayKey,
-                                      slotId: entry.id, slotName: entry.name, week: week)
+            current = resolveEntry(schedule: schedule, dayKey: instant.weekdayKey,
+                                   slotId: entry.id, week: week, layoutId: selectedLayoutId)
         }
         break
     }
 
-    // 下一课：只考察今天的 class entry 中 start > t 的第一个命中，break 跳过，不跨天
+    // 下一课：从当前连堂块末尾之后（无当前课时从 t 之后）按顺序找第一个命中课程，
+    // break 跳过，不跨天
     var next: ClassEntry?
-    for entry in layout.entries {
-        guard entry.type == .`class`, let start = minutesOfDay(entry.start), start > t else {
-            continue
+    if let current, let currentIndex = entries.firstIndex(where: { $0.id == current.slot }) {
+        let blockStartIndex = entries.firstIndex(where: { $0.id == current.blockStart })
+            ?? currentIndex
+        let blockEnd = min(blockStartIndex + max(current.span, 1), entries.count)
+        let searchStart = max(currentIndex + 1, blockEnd)
+        if searchStart < entries.count {
+            for entry in entries[searchStart...] {
+                if let hit = resolveEntry(schedule: schedule, dayKey: instant.weekdayKey,
+                                          slotId: entry.id, week: week,
+                                          layoutId: selectedLayoutId) {
+                    next = hit
+                    break
+                }
+            }
         }
-        if let hit = matchClassEntry(schedule: schedule, dayKey: instant.weekdayKey,
-                                     slotId: entry.id, slotName: entry.name, week: week) {
-            next = hit
-            break
+    } else {
+        for entry in entries {
+            guard let start = minutesOfDay(entry.start), start > t else { continue }
+            if let hit = resolveEntry(schedule: schedule, dayKey: instant.weekdayKey,
+                                      slotId: entry.id, week: week,
+                                      layoutId: selectedLayoutId) {
+                next = hit
+                break
+            }
         }
     }
 

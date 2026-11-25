@@ -1,0 +1,78 @@
+// 负向测试语料：span 跨越打断型 break，解析必须报错
+// 基于 high-school.schedule.jsonc：把 p3 与 p4 之间的 recess 换成
+// 未写 interruptsSpan（默认 true）的「大课间」，而 p3 的物理规则声明 span: 2。
+// 本文件不进入 expected.json；四端解析器遇到它必须拒绝整个文件。
+{
+  "formatVersion": 2,
+
+  "meta": {
+    "name": "高二（3）班 秋季课表（非法连堂）",
+    "semesterStart": "2025-09-01",
+    "defaultTimeLayout": "regular",
+  },
+
+  "timeLayouts": {
+    "regular": {
+      "name": "常规作息",
+      "entries": [
+        { "id": "p1", "name": "第1节", "type": "class", "start": "08:00", "end": "08:45" },
+        { "id": "p2", "name": "第2节", "type": "class", "start": "08:55", "end": "09:40" },
+        { "id": "p3", "name": "第3节", "type": "class", "start": "10:00", "end": "10:45" },
+        // 大课间：未写 interruptsSpan，取默认 true，因此打断连堂
+        { "id": "big-break", "name": "大课间", "type": "break", "start": "10:45", "end": "10:55" },
+        { "id": "p4", "name": "第4节", "type": "class", "start": "10:55", "end": "11:40" },
+        { "id": "lunch", "name": "午餐", "type": "break", "start": "11:40", "end": "13:30" },
+        { "id": "p5", "name": "第5节", "type": "class", "start": "14:00", "end": "14:45" },
+        { "id": "p6", "name": "第6节", "type": "class", "start": "14:55", "end": "15:40" },
+        { "id": "p7", "name": "第7节", "type": "class", "start": "15:55", "end": "16:40" },
+      ],
+    },
+    "winter": {
+      "name": "冬季作息",
+      "entries": [
+        { "id": "p1", "name": "第1节", "type": "class", "start": "08:10", "end": "08:55" },
+        { "id": "p2", "name": "第2节", "type": "class", "start": "09:05", "end": "09:50" },
+        { "id": "p3", "name": "第3节", "type": "class", "start": "10:10", "end": "10:55" },
+        { "id": "big-break", "name": "大课间", "type": "break", "start": "10:55", "end": "11:05" },
+        { "id": "p4", "name": "第4节", "type": "class", "start": "11:05", "end": "11:50" },
+        { "id": "lunch", "name": "午餐", "type": "break", "start": "11:50", "end": "13:40" },
+        { "id": "p5", "name": "第5节", "type": "class", "start": "14:10", "end": "14:55" },
+        { "id": "p6", "name": "第6节", "type": "class", "start": "15:05", "end": "15:50" },
+        { "id": "p7", "name": "第7节", "type": "class", "start": "16:05", "end": "16:50" },
+      ],
+    },
+  },
+
+  "subjects": {
+    "chinese":   { "name": "语文", "color": "#C0392B", "teacher": "张老师" },
+    "math":      { "name": "数学", "color": "#2980B9" },
+    "english":   { "name": "英语", "color": "#27AE60" },
+    "physics":   { "name": "物理", "color": "#8E44AD" },
+    "chemistry": { "name": "化学", "color": "#D35400" },
+    "pe":        { "name": "体育", "color": "#16A085" },
+  },
+
+  "grid": {
+    "mon": {
+      "p1": [ { "weeks": "1-20", "subject": "chinese" } ],
+      "p2": [ { "weeks": "1-20", "subject": "math" } ],
+      "p3": [
+        { "weeks": "1-20", "weekParity": "odd",  "subject": "physics", "span": 2 },
+        { "weeks": "1-20", "weekParity": "even", "subject": "chemistry" },
+      ],
+      "p4": [],
+      "p5": [ { "weeks": "1-20", "subject": "english" } ],
+      "p6": [
+        { "weeks": "1-20", "weekParity": "odd",  "subject": "pe" },
+        { "weeks": "1-20", "weekParity": "even", "subject": "physics" },
+      ],
+    },
+    "tue": {
+      "p1": [ { "weeks": "1-20", "subject": "math" } ],
+      "p2": [ { "weeks": "1-20", "subject": "chinese" } ],
+      "p3": [ { "weeks": "1-20", "subject": "english" } ],
+      "p5": [ { "weeks": "1-20", "subject": "chemistry" } ],
+      "p6": [],
+    },
+  }
+}

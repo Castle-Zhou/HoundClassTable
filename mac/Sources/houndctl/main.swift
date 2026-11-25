@@ -53,7 +53,7 @@ case "now":
     do {
         schedule = try parseSchedule(jsonc: text)
     } catch {
-        fail("课表解析失败: \(error)")
+        fail("课表解析失败: \(error.localizedDescription)")
     }
 
     if let layoutId, schedule.timeLayouts[layoutId] == nil {

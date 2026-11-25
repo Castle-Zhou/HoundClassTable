@@ -172,11 +172,11 @@ final class AppModel: ObservableObject {
 
     // MARK: - 查询辅助
 
-    /// 展示用：取某天某时间点在指定周的课。
+    /// 展示用：取某天某时间点在指定周的课（含连堂覆盖解析）。
     func entry(dayKey: String, slotId: String, week: Int) -> ClassEntry? {
         guard let schedule else { return nil }
-        return classEntry(schedule: schedule, dayKey: dayKey, slotId: slotId, week: week,
-                          layoutId: schedule.meta.defaultTimeLayout)
+        return resolveEntry(schedule: schedule, dayKey: dayKey, slotId: slotId, week: week,
+                            layoutId: schedule.meta.defaultTimeLayout)
     }
 
     func subject(for entry: ClassEntry) -> Schedule.Subject? {
@@ -188,24 +188,56 @@ final class AppModel: ObservableObject {
         timeLayout?.entries.first { $0.id == entry.slot }
     }
 
+    /// 连堂块包含的 class 时间点 id，按当前时间表顺序；span == 1 或无法解析时只含当前节。
+    func blockSlots(for entry: ClassEntry) -> [String] {
+        guard let entries = timeLayout?.entries.filter({ $0.type == .`class` }),
+              let startIndex = entries.firstIndex(where: { $0.id == entry.blockStart })
+        else { return [entry.slot] }
+        let endIndex = min(startIndex + max(entry.span, 1), entries.count)
+        return entries[startIndex..<endIndex].map(\.id)
+    }
+
+    /// 连堂块的显示标题，如“第3-4节”；span == 1 时返回当前节名称。
+    func blockTitle(for entry: ClassEntry) -> String {
+        guard entry.span > 1,
+              let entries = timeLayout?.entries.filter({ $0.type == .`class` }),
+              let startIndex = entries.firstIndex(where: { $0.id == entry.blockStart })
+        else { return entry.slotName }
+
+        let endIndex = min(startIndex + entry.span - 1, entries.count - 1)
+        let firstName = entries[startIndex].name
+        let lastName = entries[endIndex].name
+        if let first = Self.numberToken(in: firstName), let last = Self.numberToken(in: lastName) {
+            return "第\(first)-\(last)节"
+        }
+        return "\(firstName)–\(lastName)"
+    }
+
+    /// 从“第3节”这类名称中取出数字部分，用于生成显示范围。
+    private static func numberToken(in name: String) -> String? {
+        let digits = name.filter(\.isNumber)
+        return digits.isEmpty ? nil : digits
+    }
+
     /// 今天的课程（按当前时间表的 class entry 顺序，包含已结束的课）。
     var todayEntries: [TodayEntry] {
         guard let schedule, let now, let layout = timeLayout else { return [] }
         let instant = ScheduleInstant(date: Date(), timeZone: .current)
         return layout.entries.compactMap { timeEntry in
             guard timeEntry.type == .`class`,
-                  let entry = classEntry(schedule: schedule, dayKey: instant.weekdayKey,
-                                         slotId: timeEntry.id, week: now.week,
-                                         layoutId: schedule.meta.defaultTimeLayout)
+                  let entry = resolveEntry(schedule: schedule, dayKey: instant.weekdayKey,
+                                           slotId: timeEntry.id, week: now.week,
+                                           layoutId: schedule.meta.defaultTimeLayout)
             else { return nil }
             return TodayEntry(id: timeEntry.id, timeEntry: timeEntry, entry: entry)
         }
     }
 
-    /// 菜单栏标题：正在上课时显示科目名，否则显示“课表”。
+    /// 菜单栏标题：正在上课时显示科目名（连堂时带块范围），否则显示“课表”。
     var menuBarTitle: String {
         guard let current = now?.current else { return "课表" }
-        return subject(for: current)?.name ?? current.subject
+        let name = subject(for: current)?.name ?? current.subject
+        return current.span > 1 ? "\(name) \(blockTitle(for: current))" : name
     }
 
     // MARK: - 文件监听

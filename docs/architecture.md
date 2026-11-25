@@ -144,10 +144,10 @@ Kotlin：
 
 已实现：
 
-- `docs/format.md`（v2）、`docs/runtime.md` 定稿。v2 将时间表与课程表分离，时间点使用稳定 id，支持 break 与多套作息。
-- `shared/fixtures`：两份示例课表 + `expected.json`（26 个 case）。
-- 四端最小内核：JSONC 解析、时间表解析、周次计算、当前课/下一课/当前休息求值；均通过 fixtures 的 26/26 单测。
-- `mac/` 只读切片：默认路径与首次启动示例、文件/目录监听与防抖重载、完整课表网格、当前课高亮、周次导航、菜单栏今日课程、置顶悬浮 Bar。
+- `docs/format.md`（v2）、`docs/runtime.md` 定稿。v2 将时间表与课程表分离，时间点使用稳定 id，支持 break、多套作息与连堂（`span` / `interruptsSpan`）。
+- `shared/fixtures`：两份示例课表 + `expected.json`（29 个 case）+ 非法跨大课间负向语料。
+- 四端最小内核：JSONC 解析、时间表解析、周次计算、当前课/下一课/当前休息/连堂覆盖求值；均通过 fixtures 的 29/29 单测。
+- `mac/` 只读切片：默认路径与首次启动示例、文件/目录监听与防抖重载、课表网格（连堂合并渲染）、当前课高亮、周次导航、菜单栏今日课程、置顶悬浮 Bar。
 - `desktop/`：core 静态库、占位 GUI、`houndctl` CLI（支持 `--layout`）、CTest。
 - `android/`：`:core` 内核、Compose 占位页。
 - `shared/web/`：Vite + TS 只读课表页（本地 mock 数据），支持 break 状态展示。

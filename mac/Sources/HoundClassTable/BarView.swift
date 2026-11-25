@@ -66,9 +66,17 @@ struct BarView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Text(model.subject(for: entry)?.name ?? entry.subject)
-                    .font(.title3.bold())
-                    .lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(model.subject(for: entry)?.name ?? entry.subject)
+                        .font(.title3.bold())
+                        .lineLimit(1)
+                    if entry.span > 1 {
+                        Text(model.blockTitle(for: entry))
+                            .font(.callout.bold())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
                 if let location = entry.location, !location.isEmpty {
                     Text(location)
                         .font(.caption)
@@ -105,6 +113,11 @@ struct BarView: View {
                 .foregroundStyle(.secondary)
             Text(model.subject(for: entry)?.name ?? entry.subject)
                 .font(.caption)
+            if entry.span > 1 {
+                Text(model.blockTitle(for: entry))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if let timeEntry = model.timeEntry(for: entry) {
                 Text(timeEntry.start)
                     .font(.caption.monospacedDigit())

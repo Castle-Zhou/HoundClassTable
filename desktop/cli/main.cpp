@@ -16,6 +16,8 @@ QJsonValue classInfoToJson(const std::optional<hound::ClassInfo> &info)
     QJsonObject obj;
     obj.insert(QStringLiteral("slot"), info->slot);
     obj.insert(QStringLiteral("slotName"), info->slotName);
+    obj.insert(QStringLiteral("blockStart"), info->blockStart);
+    obj.insert(QStringLiteral("span"), info->span);
     obj.insert(QStringLiteral("subject"), info->subject);
     obj.insert(QStringLiteral("location"),
                info->location.isNull() ? QJsonValue(QJsonValue::Null)

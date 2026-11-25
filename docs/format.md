@@ -16,6 +16,8 @@
   - `timeLayouts` 定义一套或多套作息时间，每个时间点有**稳定 id**；
   - `grid` 以「星期 + 时间点 id」为 key，只描述课程内容，不关心具体钟点；
   - 因此更换作息（例如夏季/冬季）只需切换 `timeLayouts` 中的一套，`grid` 与原 id 保持不变。
+- v2 还提供可选的**连堂**字段：规则的 `span` 与 break 时间点的 `interruptsSpan`。两者都有默认值，未使用连堂的旧文件保持有效，因此格式版本仍为 `2`，不升 v3。
+- **连堂是规则的属性，大课间是时间点的属性**：`span` 写在 `grid` 规则上，声明从某节课起连续上几节；某次休息是否允许连堂跨过，由该 break 时间点的 `interruptsSpan` 决定。跨过打断型 break 的 `span` 在解析时报错，不会被静默截断。
 - **v2 不兼容 v1**：v1 的 `timeSlots` 数组已被删除，`grid` 从按索引的数组改为按 id 的字典；`formatVersion` 必须为 `2`。读取端遇到 `1` 或其他不认识的版本应当拒绝并提示，不得按 v1 或混合结构解析。
 
 ## 顶层结构
@@ -27,6 +29,8 @@
 | `timeLayouts` | 字典 | 是 | 时间表字典，key 为时间表 id，见下。 |
 | `subjects` | 字典 | 是 | 科目字典，见下。 |
 | `grid` | 字典 | 是 | 课表网格，以时间点 id 为 key，见下。 |
+
+连堂扩展没有新增顶层字段：`span` 属于 `grid` 中的规则，`interruptsSpan` 属于 `timeLayouts` 中的时间点。`formatVersion` 仍为 `2`；不含这两个字段的文件与引入连堂前的 v2 文件语义完全一致。
 
 ### meta
 
@@ -56,13 +60,19 @@
 `entries` 是时间点数组，**按时间顺序（start 升序）排列**，每项：
 
 ```jsonc
-{ "id": "p1", "name": "第1节", "type": "class", "start": "08:00", "end": "08:45" }
+{ "id": "p3", "name": "第3节", "type": "class", "start": "10:00", "end": "10:45" },
+{ "id": "recess", "name": "第3-4节课间", "type": "break", "start": "10:45", "end": "10:55", "interruptsSpan": false },
+{ "id": "p4", "name": "第4节", "type": "class", "start": "10:55", "end": "11:40" },
 ```
 
 - `id`：时间点 id，字符串。同一套时间表内必须唯一；**在课表的所有时间表之间保持稳定**。不同时间表复用同一个 id 表示同一节课（例如两套作息的 `p1` 都是第 1 节）。id 是 `grid` 的 key，不要求可排序，也不要用数组下标代替。
 - `name`：显示名，必填。判定结果中的 `slotName` 取自当前生效时间表的这一项。
 - `type`：仅允许 `"class"` 或 `"break"`。`class` 是上课节次，参与 `grid` 匹配与下一课计算；`break` 是休息时段（午餐、课间操等），不参与 `grid` 匹配。
 - `start` / `end`：`"HH:MM"`（24 小时制，本地时间），`start` 必须早于 `end`。
+- `interruptsSpan`：可选布尔，**默认 `true`**。它只对 `type == "break"` 的时间点有意义：
+  - `true`：**打断型 break**（大课间、午餐、课间操等），任何连堂跨度都不能跨过它；跨过它的 `span` 规则在解析时报错。
+  - `false`：**普通短课间**，允许连堂跨过（例如第 3、4 节之间的 10 分钟课间）。
+  - 出现在 `break` 上时必须是布尔值，其他类型为文件错误；出现在 `class` 上没有意义，读取端忽略。
 - 时间表的 `entries` 正常不应互相重叠。若出现重叠，按数组顺序取**第一个**满足 `start <= t < end` 的项。
 
 **多套时间表**：
@@ -70,7 +80,8 @@
 - `timeLayouts` 可以只含一套，也可以含多套（例如夏季/冬季）。多套之间通过复用相同 id 对应同一节课，`grid` 因而不需要为每套作息复制一份。
 - 同一 id 在不同时间表中可以有不同 `start` / `end`，也可以有不同 `name`；`grid` 只认 id，不关心具体钟点。
 - 当前生效的时间表由调用方选择；未指定时使用 `meta.defaultTimeLayout`。当前版本默认只使用 `defaultTimeLayout`，但多套时间表的语义按本文档定义（读取端可在测试或后续 UI 中显式选择，例如 `expected.json` 的 `layout` 字段）。
-- 切换时间表只改变时间点、显示名与 break 时段，不改变 `subjects` 与 `grid`。当前时间表中不存在的 id 不会被遍历到，`grid` 中对应的格子在该时间表下被忽略。
+- 切换时间表只改变时间点、显示名与 break 时段，不改变 `subjects` 与 `grid`。当前时间表中不存在的 id 不会被遍历到，`grid` 中对应的格子在该时间表下被忽略（**带 `span > 1` 的规则例外**，见下文校验）。
+- **连堂是否被课间打断，取决于当前生效时间表**：同一份 `grid` 里的 `span` 规则，在 `regular` 中可能跨过一个 `interruptsSpan: false` 的短课间，而在 `winter` 中该 id 可能是打断型 break。写文件时要保证每一套时间表都满足 `span` 的校验。
 
 ### subjects
 
@@ -95,9 +106,10 @@
 "mon": {
   "p1": [ { "weeks": "1-20", "subject": "chinese" } ],
   "p3": [
-    { "weeks": "1-20", "weekParity": "odd",  "subject": "physics" },
+    { "weeks": "1-20", "weekParity": "odd",  "subject": "physics", "span": 2 },
     { "weeks": "1-20", "weekParity": "even", "subject": "chemistry" },
   ],
+  "p4": [],
 }
 ```
 
@@ -114,17 +126,34 @@
   "weekParity": "odd",      // 可选。"odd" | "even"，省略 = 不限制单双周
   "subject": "physics",     // 必填。subjects 字典中的科目 id
   "location": "A-101",      // 可选。覆盖该科目的默认教室
+  "span": 2,                // 可选。默认 1；从该时间点起连续覆盖的 class 时间点数
 }
 ```
 
-规则匹配语义：
-
-- 给定周次 `w`，逐条检查格子内的规则，**取第一条命中的规则**。
+- `span`：可选整数，默认 `1`，必须 `>= 1`。声明 `span > 1` 时，锚点必须是 `class` 时间点，规则覆盖从锚点开始的 `span` 个**连续的 `class` 时间点**：
+  - `break` 时间点不计数，但按 `interruptsSpan` 决定能否被跨过：`false` 的短课间可以跨过，`true` 的大课间/午餐不能跨过。
+  - `span: 1`（或缺省）表示单节，只覆盖锚点自身；`span: 2` 表示连堂两节，以此类推。
+  - 连堂是规则的属性：`p3` 的规则写 `span: 2`，就覆盖 `p3` 和它之后的第一个 `class` 时间点（通常是 `p4`）；`p4` 自己不需要再写规则。
+  - 规则覆盖的 `class` 时间点按**当前生效时间表**的 `entries` 顺序计算；不同 layout 中 id 相同即视为同一节课。
+- `span > 1` 的规则必须在**每一套** `timeLayouts` 中都成立，校验规则见下。
+- 规则匹配语义不变：给定周次 `w`，逐条检查格子内的规则，**取第一条命中的规则**。
 - 一条规则命中，当且仅当：
   - `w` 落在 `weeks` 的某个周次或闭区间（含端点）内；且
   - `weekParity` 省略，或 `w` 的奇偶性与之相符（`odd` = 奇数周，`even` = 偶数周）。
 - 没有任何规则命中时，该格子视为无课。
 - `subject` 必须存在于 `subjects` 字典中，否则为文件错误。
+
+#### `span` 的解析校验
+
+以下校验在加载整个文件时执行；任一条不满足即为**文件错误**，读取端必须拒绝整个文件，不能静默截断 `span` 或忽略该规则。
+
+- `span` 必须是整数且 `>= 1`；非整数、`0`、负数均为文件错误。
+- `span > 1` 只能出现在锚点是 `class` 时间点的规则上。对每一条这样的规则，在**每一套** `timeLayouts` 中分别检查：
+  - **锚点必须存在且是 `class`**。锚点 id 在该套时间表中不存在，或对应时间点不是 `class`，报错。这是对「当前时间表中不存在的 id 被忽略」的例外：连堂声明了跨多个物理时间点的范围，必须在每套作息中都能成立。
+  - **必须有足够的 `class` 时间点**。从锚点起按 `entries` 顺序数出 `span` 个 `class` 时间点；不足 `span` 个则报错。
+  - **不能跨过打断型 break**。锚点与第 `span` 个 `class` 时间点之间（按 `entries` 顺序）若存在 `interruptsSpan != false` 的 `break`，报错。
+- 上述检查对文件中的**每一套** `timeLayouts` 都执行，而不是只检查 `meta.defaultTimeLayout`。
+- `span: 1` 显式写出与省略等价；`span: 1` 不要求锚点在所有时间表中都存在（该格子在不含此 id 的时间表中照常被忽略）。
 
 ## 当前课 / 下一课的判定语义
 
@@ -136,42 +165,57 @@
 3. **时间表**：调用方指定了 `layout` 时使用 `timeLayouts[layout]`，否则使用 `meta.defaultTimeLayout`。后续的 entry 遍历、`slotName` 与 break 信息都取自当前生效的时间表。
 4. **当前时段**：按 `entries` 数组顺序遍历，取第一个满足 `start <= t < end` 的项（**起点闭、终点开**）。
    - 该项是 `break`：`current = null`，`currentBreak = { id, name, start, end }`。
-   - 该项是 `class`：`currentBreak = null`；再按该周次匹配 `grid[星期][entry.id]` 的规则：
-     - 命中：`current = { slot: entry.id, slotName: entry.name, subject, location }`；
-     - 无命中（该节此周无课）：`current = null`。
+   - 该项是 `class`（记作 X）：`currentBreak = null`；按下面的**覆盖解析**求 X 在本周的课程，结果可能为 `null`。
    - 没有任何 entry 包含 `t`（两节之间、第一节课前、最后一节课后）：`current = null` 且 `currentBreak = null`。
-5. **下一课**：只考察**今天**、当前生效时间表中 `type == "class"` 且 `start > t` 的 entry，按 `entries` 顺序找第一个在 `grid[星期][entry.id]` 中有命中规则的格子，作为 `next`。
-   - `break` 跳过，不参与下一课。
-   - 当前正在上的课（`start <= t`）不算“下一课”，即使它没有命中规则也不会回退。
-   - **不跨天**：今天后续没有课了，`next = null`。不得回绕到明天。
-   - 若当前时间位于 `break` 内，`next` 自然是 break 之后第一节有课的 class entry。
-6. **location 取值**：命中规则的 `location` 优先；省略时取科目的默认 `location`；两者都没有则为 `null`。
-7. **对象形状**：
+5. **覆盖解析**：给定一个 `class` 时间点 X，求它在第 `w` 周的课程与连堂信息。
+   1. 在 X **之前**的 `class` 时间点中，**由近到远**寻找锚点 A：A 的某条规则命中第 `w` 周，且该规则的 `span` 覆盖 X（X 位于从 A 起连续 `span` 个 `class` 时间点之内）。取第一个满足条件的锚点（即离 X 最近的那个）。
+   2. 找到：`subject` / `location` 取该规则；输出 `slot = X.id`、`slotName = X.name`、`blockStart = A.id`、`span = 该规则的 span`。
+   3. 没找到：使用 X **自己**的规则（按数组顺序取第一条命中）。命中时输出 `slot = X.id`、`slotName = X.name`、`blockStart = X.id`、`span = 该规则的 span`（默认 `1`）；没有命中则 X 本周无课。
+   - 只有 `span >= 2` 的规则可能覆盖其他时间点。`span = 1` 的规则只覆盖锚点自身，不参与对 X 的覆盖搜索，因此**不会截断**更早的 `span` 规则对 X 的覆盖（最近锚点优先只在「能覆盖 X」的规则之间比较）。
+   - 多个 `span` 规则都覆盖 X 时，锚点离 X 最近的那条生效。
+   - 这允许「前几周连堂、后几周拆开」：`span` 规则只对它命中的周次生效；未命中的周次，X 按自己的规则解析（X 自己的规则也可能带 `span`）。
+6. **当前课**：`t` 落在 `class` 时间点 X 内时，`current = 覆盖解析(X)`。若 `current` 非 `null`，则当前连堂块的范围是「从 `blockStart` 起连续 `span` 个 `class` 时间点」，与课程来自自身规则还是更早的覆盖规则无关。
+7. **下一课**：
+   - 若 `current` 非 `null`：`next` 从**当前连堂块最后一个 `class` 时间点之后**开始，按 `entries` 顺序找今天第一个有效课程（覆盖解析非 `null`）的 `class` 时间点。`span = 1` 时块只有当前节，等价于从下一节开始找。
+     - 例如正在上 `p3`、连堂到 `p4`，`next` 是 `p5`，**不能是 `p4`**。
+   - 否则（`current = null`）：从 `t` 所在 entry 之后（没有 entry 包含 `t` 时，从 `start > t` 的时间点）开始，按顺序找今天第一个有效课程的 `class` 时间点。
+   - `t` 落在 `interruptsSpan: false` 的短课间内：`current = null`，`currentBreak` = 该 break；`next` 仍按上一条从 break 之后扫描。若该 break 位于某个命中周的连堂块内，块内下一节会通过覆盖解析得到，因此 `next` 带该块的 `blockStart` / `span`（如 `p4`）；若该 break 不在任何连堂块内，`next` 就是 break 之后第一个有效课程的 `class` 时间点。
+   - `t` 落在打断型 break（大课间 / 午餐，即 `interruptsSpan != false`）内，或两时间点之间、课前、课后：`current = null`；`next` 仍按顺序找今天下一个有效课程的 `class` 时间点。
+   - `break` 不参与 `next`。**不跨天**：今天后续没有课了，`next = null`，不得回绕到明天。
+8. **location 取值**：命中规则的 `location` 优先；省略时取科目的默认 `location`；两者都没有则为 `null`。
+9. **对象形状**：
    - `current` / `next` 为 `null`，或：
 
      ```jsonc
      {
-       "slot": "p1",              // 时间点 id（字符串，grid 的 key）
-       "slotName": "第1节",       // 当前时间表中该 entry 的 name
-       "subject": "chinese",      // 科目 id（subjects 字典的 key）
+       "slot": "p4",              // 当前物理时间点 id（不是连堂起点）
+       "slotName": "第4节",       // 当前时间表中该物理时间点的 name
+       "blockStart": "p3",        // 连堂起点 id；非连堂时等于 slot
+       "span": 2,                 // 该规则覆盖的连续 class 时间点数；非连堂时为 1
+       "subject": "physics",      // 科目 id（subjects 字典的 key）
        "location": null,          // 解析后的教室字符串，或 null
      }
      ```
 
+   - 所有 `current` / `next` 对象都必须**显式包含** `blockStart` 与 `span`，即使没有连堂：
+     - 非连堂：`blockStart == slot`，`span == 1`。
+     - 连堂：`slot` 是正在上的那一节（如 `p4`），`blockStart` 是块起点（如 `p3`），`span` 是整个块的节数（如 `2`）。
    - `currentBreak` 为 `null`，或：
 
      ```jsonc
      { "id": "lunch", "name": "午餐", "start": "11:40", "end": "13:30" }
      ```
 
-     `currentBreak` 只在 `t` 落在 `break` entry 内时出现；落在 `class` entry 内但该周无课时，`current` 与 `currentBreak` 都为 `null`。
+     `currentBreak` 只在 `t` 落在 `break` entry 内时出现；落在 `class` entry 内但该周无课时，`current` 与 `currentBreak` 都为 `null`。即使该 `break` 位于连堂块内（`interruptsSpan: false` 的短课间），`current` 仍为 `null`，`currentBreak` 的结构不变。
 
-## 示例一：高中固定课表（单双周轮换 + 多套作息）
+## 示例一：高中固定课表（单双周轮换 + 连堂 + 多套作息）
 
 高中场景：每周课表固定，仅个别课程按单双周轮换；默认使用常规作息，另有一套冬季作息，复用相同的时间点 id，所有时间整体后移 10 分钟。学期 2025-09-01（周一）开始。
 
+单周第 3 节物理连堂到第 4 节（`span: 2`），两节之间是一个 `interruptsSpan: false` 的普通短课间；双周第 3 节只上化学单节，第 4 节无课。因此同一份 `p3` 规则数组既表达了「单周连堂」，也表达了「双周拆开」。
+
 ```jsonc
-// 高中固定课表示例：单双周轮换 + 多套作息
+// 高中固定课表示例：单双周轮换 + 连堂 + 多套作息
 // 与 docs/format.md 示例一内容一致
 {
   "formatVersion": 2,
@@ -191,6 +235,8 @@
         { "id": "p1", "name": "第1节", "type": "class", "start": "08:00", "end": "08:45" },
         { "id": "p2", "name": "第2节", "type": "class", "start": "08:55", "end": "09:40" },
         { "id": "p3", "name": "第3节", "type": "class", "start": "10:00", "end": "10:45" },
+        // 普通短课间：interruptsSpan 为 false，连堂可以跨过它
+        { "id": "recess", "name": "第3-4节课间", "type": "break", "start": "10:45", "end": "10:55", "interruptsSpan": false },
         { "id": "p4", "name": "第4节", "type": "class", "start": "10:55", "end": "11:40" },
         { "id": "lunch", "name": "午餐", "type": "break", "start": "11:40", "end": "13:30" },
         { "id": "p5", "name": "第5节", "type": "class", "start": "14:00", "end": "14:45" },
@@ -205,6 +251,8 @@
         { "id": "p1", "name": "第1节", "type": "class", "start": "08:10", "end": "08:55" },
         { "id": "p2", "name": "第2节", "type": "class", "start": "09:05", "end": "09:50" },
         { "id": "p3", "name": "第3节", "type": "class", "start": "10:10", "end": "10:55" },
+        // 与 regular 的 recess 同 id，同样不打断连堂
+        { "id": "recess", "name": "第3-4节课间", "type": "break", "start": "10:55", "end": "11:05", "interruptsSpan": false },
         { "id": "p4", "name": "第4节", "type": "class", "start": "11:05", "end": "11:50" },
         { "id": "lunch", "name": "午餐", "type": "break", "start": "11:50", "end": "13:40" },
         { "id": "p5", "name": "第5节", "type": "class", "start": "14:10", "end": "14:55" },
@@ -227,12 +275,12 @@
     "mon": {
       /* 第1节 */ "p1": [ { "weeks": "1-20", "subject": "chinese" } ],
       /* 第2节 */ "p2": [ { "weeks": "1-20", "subject": "math" } ],
-      /* 第3节：单周物理、双周化学 */
+      /* 第3节：单周物理连堂（第3-4节，可跨 recess），双周化学单节 */
       "p3": [
-        { "weeks": "1-20", "weekParity": "odd",  "subject": "physics" },
+        { "weeks": "1-20", "weekParity": "odd",  "subject": "physics", "span": 2 },
         { "weeks": "1-20", "weekParity": "even", "subject": "chemistry" },
       ],
-      /* 第4节无课 */ "p4": [],
+      /* 第4节：单周由 p3 的 span 规则覆盖，双周无课 */ "p4": [],
       /* 第5节 */ "p5": [ { "weeks": "1-20", "subject": "english" } ],
       /* 第6节：单周体育、双周物理 */
       "p6": [
@@ -255,6 +303,26 @@
   }
 }
 ```
+
+该示例的判定结果（与 `shared/fixtures/expected.json` 一致）：
+
+| 时刻（2025 年） | 周次 | `current` | `currentBreak` | `next` |
+| --- | --- | --- | --- | --- |
+| 09-01 10:20 | 第 1 周（单周） | `p3` 物理，`blockStart: "p3"`，`span: 2` | `null` | `p5` 英语，`blockStart: "p5"`，`span: 1`（跳过块内 `p4`） |
+| 09-01 10:50 | 第 1 周（单周） | `null` | `recess`（10:45–10:55） | `p4` 物理，`blockStart: "p3"`，`span: 2` |
+| 09-01 11:00 | 第 1 周（单周） | `p4` 物理，`blockStart: "p3"`，`span: 2` | `null` | `p5` 英语，`blockStart: "p5"`，`span: 1` |
+| 09-08 10:20 | 第 2 周（双周） | `p3` 化学，`blockStart: "p3"`，`span: 1` | `null` | `p5` 英语，`blockStart: "p5"`，`span: 1` |
+| 09-08 11:00 | 第 2 周（双周） | `null`（`p4` 本周无课） | `null` | `p5` 英语，`blockStart: "p5"`，`span: 1` |
+
+注意 09-01 10:20 的 `next` 是 `p5`：当前课 `p3` 命中一个 `span: 2` 的连堂块，`next` 必须跳过块内剩余的 `p4`。
+
+**反例：大课间打断连堂。** 如果把上面的 `recess` 换成未写 `interruptsSpan` 的 break（默认 `true`）：
+
+```jsonc
+{ "id": "big-break", "name": "大课间", "type": "break", "start": "10:45", "end": "10:55" },
+```
+
+而 `p3` 仍声明 `"span": 2`，则文件解析失败：`p3` 到 `p4` 之间存在打断型 break。读取端必须拒绝整个文件并报错，**不能把 `span` 截断成 1，也不能忽略该规则继续求值**。负向语料 `shared/fixtures/invalid-span-across-break.schedule.jsonc` 覆盖该情况，四端解析器都必须拒绝它。
 
 ## 示例二：大学周次范围课表
 
@@ -319,4 +387,16 @@
     },
   }
 }
+```
+
+该示例没有使用 `span`，所有连堂字段都取默认值：每个 `current` / `next` 的 `blockStart` 都等于 `slot`、`span` 为 `1`。例如 `2025-09-08T08:45`（第 1 周）的 `current` 是：
+
+```jsonc
+{ "slot": "p1", "slotName": "第1节", "blockStart": "p1", "span": 1, "subject": "calculus", "location": "A-101" }
+```
+
+`next` 是（单周第 3 节有大学英语）：
+
+```jsonc
+{ "slot": "p3", "slotName": "第3节", "blockStart": "p3", "span": 1, "subject": "english", "location": "C-305" }
 ```

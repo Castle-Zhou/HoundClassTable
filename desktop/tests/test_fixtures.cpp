@@ -14,7 +14,7 @@
 namespace {
 
 // expected.json 的 case 数量，防止语料被删漏时测试静默通过。
-constexpr int kExpectedCaseCount = 26;
+constexpr int kExpectedCaseCount = 29;
 
 QTextStream &out()
 {
@@ -31,8 +31,11 @@ QString classInfoToString(const std::optional<hound::ClassInfo> &info)
 {
     if (!info)
         return QStringLiteral("null");
-    return QStringLiteral("{ slot: \"%1\", slotName: \"%2\", subject: %3, location: %4 }")
-        .arg(info->slot, info->slotName, info->subject, quotedOrNull(info->location));
+    return QStringLiteral("{ slot: \"%1\", slotName: \"%2\", blockStart: \"%3\", span: %4, "
+                          "subject: %5, location: %6 }")
+        .arg(info->slot, info->slotName, info->blockStart)
+        .arg(info->span)
+        .arg(info->subject, quotedOrNull(info->location));
 }
 
 QString breakInfoToString(const std::optional<hound::BreakInfo> &info)
@@ -55,7 +58,7 @@ bool hasFields(const QJsonObject &obj, std::initializer_list<const char *> keys,
     return true;
 }
 
-// 比对 actual 与期望的 JSON 值（null 或 { slot, slotName, subject, location }）。
+// 比对 actual 与期望的 JSON 值（null 或 { slot, slotName, blockStart, span, subject, location }）。
 bool checkClassInfo(const std::optional<hound::ClassInfo> &actual, const QJsonValue &expected,
                     QString &detail)
 {
@@ -75,7 +78,8 @@ bool checkClassInfo(const std::optional<hound::ClassInfo> &actual, const QJsonVa
         return false;
     }
     const QJsonObject obj = expected.toObject();
-    if (!hasFields(obj, { "slot", "slotName", "subject", "location" }, detail))
+    if (!hasFields(obj, { "slot", "slotName", "blockStart", "span", "subject", "location" },
+                   detail))
         return false;
 
     const QString slot = obj.value(QStringLiteral("slot")).toString();
@@ -88,6 +92,19 @@ bool checkClassInfo(const std::optional<hound::ClassInfo> &actual, const QJsonVa
     if (actual->slotName != slotName) {
         detail = QStringLiteral("slotName mismatch: expected \"%1\", got \"%2\"")
                      .arg(slotName, actual->slotName);
+        return false;
+    }
+    const QString blockStart = obj.value(QStringLiteral("blockStart")).toString();
+    if (actual->blockStart != blockStart) {
+        detail = QStringLiteral("blockStart mismatch: expected \"%1\", got \"%2\"")
+                     .arg(blockStart, actual->blockStart);
+        return false;
+    }
+    const int span = obj.value(QStringLiteral("span")).toInt();
+    if (actual->span != span) {
+        detail = QStringLiteral("span mismatch: expected %1, got %2")
+                     .arg(span)
+                     .arg(actual->span);
         return false;
     }
     const QString subject = obj.value(QStringLiteral("subject")).toString();
@@ -252,7 +269,33 @@ int main()
         }
     }
 
-    out() << (failed == 0 ? "OK: " : "FAILED: ") << passed << '/' << cases.size()
-          << " cases passed\n";
-    return failed == 0 ? 0 : 1;
+    // 负向语料：span 跨过打断型 break，解析必须失败且给出错误信息。
+    int negativePassed = 0;
+    int negativeFailed = 0;
+    {
+        const QString invalidName = QStringLiteral("invalid-span-across-break.schedule.jsonc");
+        QFile invalidFile(fixturesDir + QLatin1Char('/') + invalidName);
+        QString failure;
+        if (!invalidFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            failure = QStringLiteral("cannot open fixture: %1").arg(invalidFile.errorString());
+        } else {
+            hound::Schedule schedule;
+            QString error;
+            if (hound::parseSchedule(QString::fromUtf8(invalidFile.readAll()), schedule, &error))
+                failure = QStringLiteral("parse succeeded, expected rejection");
+            else if (error.isEmpty())
+                failure = QStringLiteral("parse failed without error message");
+        }
+        if (failure.isEmpty()) {
+            ++negativePassed;
+            out() << "PASS negative (" << invalidName << ")\n";
+        } else {
+            ++negativeFailed;
+            out() << "FAIL negative (" << invalidName << "): " << failure << '\n';
+        }
+    }
+
+    out() << (failed == 0 && negativeFailed == 0 ? "OK: " : "FAILED: ") << passed << '/'
+          << cases.size() << " cases passed, " << negativePassed << "/1 negative passed\n";
+    return failed == 0 && negativeFailed == 0 ? 0 : 1;
 }

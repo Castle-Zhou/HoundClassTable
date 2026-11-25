@@ -124,6 +124,11 @@ struct TimetableView: View {
 
     // MARK: - 网格
 
+    private static let timeColumnWidth: CGFloat = 76
+    private static let minimumDayWidth: CGFloat = 96
+    private static let headerHeight: CGFloat = 34
+    private static let rowHeight: CGFloat = 76
+
     /// 当前时间表中参与 grid 的节次（break 不显示为行）。
     private var classEntries: [Schedule.TimeEntry] {
         model.timeLayout?.entries.filter { $0.type == .`class` } ?? []
@@ -131,47 +136,70 @@ struct TimetableView: View {
 
     private var grid: some View {
         GeometryReader { geometry in
+            let availableWidth = max(0, geometry.size.width - Self.timeColumnWidth)
+            let dayWidth = max(Self.minimumDayWidth,
+                               availableWidth / CGFloat(Self.dayKeys.count))
+            let contentWidth = Self.timeColumnWidth + dayWidth * CGFloat(Self.dayKeys.count)
+
             ScrollView([.horizontal, .vertical]) {
-                LazyVGrid(columns: columns, spacing: 1) {
-                    weekdayHeader
-                    ForEach(classEntries, id: \.id) { timeEntry in
-                        timeCell(timeEntry)
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        cornerCell
+                            .frame(width: Self.timeColumnWidth)
+                        ForEach(Array(Self.dayKeys.enumerated()), id: \.offset) { index, key in
+                            weekdayHeaderCell(key: key, label: Self.dayLabels[index])
+                                .frame(width: dayWidth)
+                        }
+                    }
+                    .frame(height: Self.headerHeight)
+
+                    HStack(alignment: .top, spacing: 0) {
+                        timeColumn
+                            .frame(width: Self.timeColumnWidth)
                         ForEach(Self.dayKeys, id: \.self) { dayKey in
-                            classCell(dayKey: dayKey, slotId: timeEntry.id)
+                            dayColumn(dayKey: dayKey)
+                                .frame(width: dayWidth)
                         }
                     }
                 }
-                .frame(minWidth: max(0, geometry.size.width - 1))
-                .padding(1)
+                .frame(width: contentWidth, alignment: .leading)
             }
         }
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
-    private var columns: [GridItem] {
-        [GridItem(.fixed(76), spacing: 1)]
-            + Self.dayKeys.map { _ in GridItem(.flexible(minimum: 96), spacing: 1) }
+    private var cornerCell: some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.headerHeight)
+            .background(.quaternary.opacity(0.4))
+            .overlay(alignment: .bottom) { horizontalDivider }
     }
 
-    private var weekdayHeader: some View {
-        Group {
-            Text("")
-            ForEach(Array(Self.dayKeys.enumerated()), id: \.offset) { index, key in
-                HStack(spacing: 4) {
-                    Text(Self.dayLabels[index])
-                        .font(.callout.bold())
-                    if key == todayKey {
-                        Text("今天")
-                            .font(.caption2.bold())
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(.tint.opacity(0.18), in: Capsule())
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 34)
-                .background(.quaternary.opacity(key == todayKey ? 0.9 : 0.4))
+    private func weekdayHeaderCell(key: String, label: String) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.callout.bold())
+            if key == todayKey {
+                Text("今天")
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(.tint.opacity(0.18), in: Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.headerHeight)
+        .background(.quaternary.opacity(key == todayKey ? 0.9 : 0.4))
+        .overlay(alignment: .leading) { verticalDivider }
+        .overlay(alignment: .bottom) { horizontalDivider }
+    }
+
+    private var timeColumn: some View {
+        VStack(spacing: 0) {
+            ForEach(classEntries, id: \.id) { entry in
+                timeCell(entry)
             }
         }
     }
@@ -185,59 +213,137 @@ struct TimetableView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 76)
+        .frame(height: Self.rowHeight)
         .background(.quaternary.opacity(0.4))
+        .overlay(alignment: .bottom) { horizontalDivider }
     }
 
-    @ViewBuilder
-    private func classCell(dayKey: String, slotId: String) -> some View {
-        let entry = model.entry(dayKey: dayKey, slotId: slotId, week: model.displayWeek)
-        let isCurrent = model.followsCurrentWeek
-            && dayKey == todayKey
-            && model.now?.current?.slot == slotId
-            && model.now?.week == model.displayWeek
-
-        if let entry {
-            let subject = model.subject(for: entry)
-            let tint = color(for: entry)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(subject?.name ?? entry.subject)
-                    .font(.callout.bold())
-                    .lineLimit(2)
-                if let location = entry.location, !location.isEmpty {
-                    Label(location, systemImage: "mappin.and.ellipse")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                if let teacher = subject?.teacher, !teacher.isEmpty {
-                    Text(teacher)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
+    private func dayColumn(dayKey: String) -> some View {
+        VStack(spacing: 0) {
+            ForEach(classEntries, id: \.id) { entry in
+                classCell(dayKey: dayKey, slotId: entry.id)
             }
-            .padding(7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 76)
-            .background(tint.opacity(0.16))
-            .overlay(alignment: .leading) {
+        }
+    }
+
+    private func classCell(dayKey: String, slotId: String) -> some View {
+        let resolved = model.entry(dayKey: dayKey, slotId: slotId, week: model.displayWeek)
+        let blockSlots = resolved.map { model.blockSlots(for: $0) } ?? []
+        let isBlockStart = blockSlots.first == slotId
+        let isBlockEnd = blockSlots.last == slotId
+        let tint = resolved.map { color(for: $0) } ?? .gray
+
+        // 只有块起点显示科目内容；块内后续行只保留连续背景
+        let showsContent = resolved != nil && isBlockStart
+
+        let topRadius: CGFloat = isBlockStart ? 8 : 0
+        let bottomRadius: CGFloat = isBlockEnd ? 8 : 0
+        let shape = UnevenRoundedRectangle(topLeadingRadius: topRadius,
+                                           bottomLeadingRadius: bottomRadius,
+                                           bottomTrailingRadius: bottomRadius,
+                                           topTrailingRadius: topRadius)
+
+        let currentSlots: [String] = {
+            guard model.followsCurrentWeek, dayKey == todayKey,
+                  model.now?.week == model.displayWeek,
+                  let current = model.now?.current else { return [] }
+            return model.blockSlots(for: current)
+        }()
+        let isCurrent = currentSlots.contains(slotId)
+
+        return ZStack(alignment: .topLeading) {
+            if let resolved {
+                Rectangle()
+                    .fill(tint.opacity(0.16))
                 Rectangle()
                     .fill(tint)
                     .frame(width: 4)
-            }
-            .overlay {
-                if isCurrent {
-                    RoundedRectangle(cornerRadius: 2)
-                        .strokeBorder(tint, lineWidth: 2)
+                    .frame(maxHeight: .infinity)
+                if showsContent {
+                    subjectContent(resolved)
+                        .padding(.leading, 11)
+                        .padding(7)
                 }
+            } else {
+                Rectangle()
+                    .fill(.background.opacity(0.35))
             }
-        } else {
-            Color.clear
-                .frame(height: 76)
-                .background(.background.opacity(0.35))
         }
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.rowHeight)
+        .overlay(alignment: .bottom) {
+            if resolved == nil || isBlockEnd {
+                horizontalDivider
+            }
+        }
+        .overlay(alignment: .leading) { verticalDivider }
+        .overlay {
+            if isCurrent {
+                currentHighlight(tint: tint, isStart: isBlockStart, isEnd: isBlockEnd)
+            }
+        }
+        .clipShape(shape)
+    }
+
+    private func subjectContent(_ entry: ClassEntry) -> some View {
+        let subject = model.subject(for: entry)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(subject?.name ?? entry.subject)
+                .font(.callout.bold())
+                .lineLimit(2)
+            if let location = entry.location, !location.isEmpty {
+                Label(location, systemImage: "mappin.and.ellipse")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            if let teacher = subject?.teacher, !teacher.isEmpty {
+                Text(teacher)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 当前课高亮整个连堂块：上下边只画在块的首尾，左右边每行连续。
+    private func currentHighlight(tint: Color, isStart: Bool, isEnd: Bool) -> some View {
+        ZStack {
+            Rectangle()
+                .fill(tint)
+                .frame(width: 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Rectangle()
+                .fill(tint)
+                .frame(width: 2)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            if isStart {
+                Rectangle()
+                    .fill(tint)
+                    .frame(height: 2)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
+            if isEnd {
+                Rectangle()
+                    .fill(tint)
+                    .frame(height: 2)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+        }
+    }
+
+    private var horizontalDivider: some View {
+        Rectangle()
+            .fill(.quaternary.opacity(0.7))
+            .frame(height: 1)
+    }
+
+    private var verticalDivider: some View {
+        Rectangle()
+            .fill(.quaternary.opacity(0.7))
+            .frame(width: 1)
     }
 
     // MARK: - 展示辅助

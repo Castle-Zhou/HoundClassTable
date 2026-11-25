@@ -29,6 +29,50 @@ data class Schedule(
         require(meta.defaultTimeLayout in timeLayouts) {
             "meta.defaultTimeLayout 引用了不存在的时间表: ${meta.defaultTimeLayout}"
         }
+        validateSpanRules()
+    }
+
+    /**
+     * 校验所有 span > 1 的规则：锚点在每一套时间表中都必须是 class 时间点，
+     * 之后有足够的 class 时间点，且中间没有打断型 break。
+     */
+    private fun validateSpanRules() {
+        for (cells in grid.values) {
+            for ((anchorId, rules) in cells) {
+                for (rule in rules) {
+                    if (rule.span <= 1) continue
+                    for ((layoutId, layout) in timeLayouts) {
+                        validateSpanRule(layoutId, layout, anchorId, rule.span)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun validateSpanRule(layoutId: String, layout: TimeLayout, anchorId: String, span: Int) {
+        val anchorIndex = layout.entries.indexOfFirst { it.id == anchorId }
+        require(anchorIndex >= 0) {
+            "时间表「$layoutId」中不存在连堂规则锚点 $anchorId"
+        }
+        val anchor = layout.entries[anchorIndex]
+        require(anchor.type == TimeEntry.TYPE_CLASS) {
+            "时间表「$layoutId」中连堂规则锚点 $anchorId 不是 class 时间点（type=${anchor.type}）"
+        }
+        var classCount = 0
+        for (index in anchorIndex until layout.entries.size) {
+            val entry = layout.entries[index]
+            if (entry.type == TimeEntry.TYPE_CLASS) {
+                classCount++
+                if (classCount == span) return
+            } else {
+                require(!entry.interruptsSpan) {
+                    "时间表「$layoutId」中锚点 $anchorId 的 span: $span 跨过了打断型 break ${entry.id}"
+                }
+            }
+        }
+        throw IllegalArgumentException(
+            "时间表「$layoutId」中锚点 $anchorId 之后只有 $classCount 个 class 时间点，不足 span: $span"
+        )
     }
 
     /** meta.semesterStart 解析为日期，第 1 周第 1 天。 */
@@ -70,6 +114,11 @@ data class TimeEntry(
     /** "HH:MM"，24 小时制本地时间。 */
     val start: String,
     val end: String,
+    /**
+     * 仅对 break 有意义：true（默认）= 打断型 break，连堂不能跨过；
+     * false = 普通短课间，允许连堂跨过。class 时间点上忽略。
+     */
+    val interruptsSpan: Boolean = true,
 ) {
     val startTime: LocalTime get() = LocalTime.parse(start, HH_MM)
     val endTime: LocalTime get() = LocalTime.parse(end, HH_MM)
@@ -130,7 +179,13 @@ data class Rule(
     val subject: String,
     /** 覆盖科目的默认教室。 */
     val location: String? = null,
+    /** 从锚点起连续覆盖的 class 时间点数，默认 1；必须 >= 1。 */
+    val span: Int = 1,
 ) {
+    init {
+        require(span >= 1) { "规则的 span 必须 >= 1: $span" }
+    }
+
     /** 周次区间列表（闭区间）。 */
     val weekRanges: List<IntRange> get() = parseWeeks(weeks)
 
@@ -173,6 +228,10 @@ data class ClassEntry(
     val slot: String,
     /** 当前时间表中该 entry 的 name。 */
     val slotName: String,
+    /** 连堂起点 id；非连堂时等于 slot。 */
+    val blockStart: String,
+    /** 该规则覆盖的连续 class 时间点数；非连堂时为 1。 */
+    val span: Int,
     /** 科目 id（subjects 字典的 key）。 */
     val subject: String,
     /** 解析后的教室：规则 location 优先，其次科目默认 location，否则 null。 */
@@ -201,6 +260,26 @@ fun weekNumber(at: LocalDate, semesterStart: LocalDate): Int {
 
 private val DAY_KEYS = arrayOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
+/** 覆盖解析的中间结果：一节课程及其所在连堂块。 */
+private data class ResolvedLesson(
+    val entry: TimeEntry,
+    val subject: String,
+    val location: String?,
+    val blockStart: String,
+    val span: Int,
+    /** 连堂块最后一个 class 时间点在 entries 中的下标。 */
+    val blockEndIndex: Int,
+) {
+    fun toClassEntry(): ClassEntry = ClassEntry(
+        slot = entry.id,
+        slotName = entry.name,
+        blockStart = blockStart,
+        span = span,
+        subject = subject,
+        location = location,
+    )
+}
+
 /**
  * 在给定时刻求值课表：周次、当前课、当前休息时段、下一课。
  *
@@ -209,8 +288,9 @@ private val DAY_KEYS = arrayOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
  * 语义（docs/format.md）：
  * - 时间点起点闭、终点开；
  * - 落在 break 内时 current = null、currentBreak 为该 break；
- * - 格子内规则按序取第一条命中；
- * - 下一课只考察今天、start > t 且 type == class 的 entry，break 跳过，不跨天。
+ * - 覆盖解析：先由近到远找 X 之前能覆盖 X 的 span 规则，否则用 X 自己的第一条命中规则；
+ * - 下一课：current 非空时跳过整个连堂块，否则从 t 所在 entry 之后扫描；
+ * - break 跳过，不跨天。
  */
 fun currentAndNext(
     schedule: Schedule,
@@ -224,36 +304,83 @@ fun currentAndNext(
     val layoutKey = layoutId ?: schedule.meta.defaultTimeLayout
     val layout = schedule.timeLayouts[layoutKey]
         ?: error("课表中不存在时间表: $layoutKey")
+    val entries = layout.entries
 
     val dayKey = DAY_KEYS[date.dayOfWeek.value - DayOfWeek.MONDAY.value]
     val dayGrid = schedule.grid[dayKey].orEmpty()
 
-    fun entryFor(entry: TimeEntry): ClassEntry? {
-        val rules = dayGrid[entry.id].orEmpty()
-        val rule = rules.firstOrNull { it.matches(week) } ?: return null
+    /** 从 [anchorIndex] 起连续 [span] 个 class 时间点的下标；不足时返回 null。 */
+    fun coveredClassIndices(anchorIndex: Int, span: Int): List<Int>? {
+        val indices = mutableListOf<Int>()
+        for (index in anchorIndex until entries.size) {
+            if (entries[index].type != TimeEntry.TYPE_CLASS) continue
+            indices += index
+            if (indices.size == span) return indices
+        }
+        return null
+    }
+
+    fun lessonAt(
+        xIndex: Int,
+        blockStart: String,
+        rule: Rule,
+        blockEndIndex: Int,
+    ): ResolvedLesson {
         val subject = schedule.subjects[rule.subject]
             ?: error("grid 引用了不存在的科目: ${rule.subject}")
-        return ClassEntry(
-            slot = entry.id,
-            slotName = entry.name,
+        return ResolvedLesson(
+            entry = entries[xIndex],
             subject = rule.subject,
             location = rule.location ?: subject.location,
+            blockStart = blockStart,
+            span = rule.span,
+            blockEndIndex = blockEndIndex,
         )
     }
 
-    // 当前时段：start <= t < end，起点闭终点开
-    val currentEntry = layout.entries.firstOrNull {
-        it.startTime <= time && time < it.endTime
+    /** 覆盖解析：求 class 时间点 [xIndex] 本周的课程，无课返回 null。 */
+    fun resolve(xIndex: Int): ResolvedLesson? {
+        // 1. X 之前的锚点由近到远；只有 span >= 2 的规则能覆盖其他时间点。
+        for (anchorIndex in xIndex - 1 downTo 0) {
+            val anchor = entries[anchorIndex]
+            if (anchor.type != TimeEntry.TYPE_CLASS) continue
+            for (rule in dayGrid[anchor.id].orEmpty()) {
+                if (rule.span < 2 || !rule.matches(week)) continue
+                val covered = coveredClassIndices(anchorIndex, rule.span) ?: continue
+                if (xIndex in covered) {
+                    return lessonAt(xIndex, anchor.id, rule, covered.last())
+                }
+            }
+        }
+
+        // 2. X 自己的规则：按数组顺序取第一条命中。
+        val x = entries[xIndex]
+        val rule = dayGrid[x.id].orEmpty().firstOrNull { it.matches(week) } ?: return null
+        val covered = coveredClassIndices(xIndex, rule.span)
+            ?: error("时间表「$layoutKey」中 ${x.id} 的 span: ${rule.span} 缺少足够的 class 时间点")
+        return lessonAt(xIndex, x.id, rule, covered.last())
     }
-    val current: ClassEntry?
+
+    fun firstLessonFrom(startIndexExclusive: Int): ClassEntry? {
+        for (index in startIndexExclusive until entries.size) {
+            if (entries[index].type != TimeEntry.TYPE_CLASS) continue
+            resolve(index)?.let { return it.toClassEntry() }
+        }
+        return null
+    }
+
+    // 当前时段：start <= t < end，起点闭终点开
+    val currentIndex = entries.indexOfFirst { it.startTime <= time && time < it.endTime }
+    val currentEntry = entries.getOrNull(currentIndex)
+    val currentLesson: ResolvedLesson?
     val currentBreak: BreakEntry?
     when {
         currentEntry == null -> {
-            current = null
+            currentLesson = null
             currentBreak = null
         }
         currentEntry.type == TimeEntry.TYPE_BREAK -> {
-            current = null
+            currentLesson = null
             currentBreak = BreakEntry(
                 id = currentEntry.id,
                 name = currentEntry.name,
@@ -262,19 +389,24 @@ fun currentAndNext(
             )
         }
         else -> {
-            current = entryFor(currentEntry)
+            currentLesson = resolve(currentIndex)
             currentBreak = null
         }
     }
 
-    // 下一课：今天 start > t 的 class entry 中，第一个有命中规则的格子
-    val next = layout.entries
-        .filter { it.type == TimeEntry.TYPE_CLASS && it.startTime > time }
-        .firstNotNullOfOrNull { entryFor(it) }
+    // 下一课：current 非空时跳过连堂块剩余节次；否则从 t 所在 entry 之后扫描。
+    val next = when {
+        currentLesson != null -> firstLessonFrom(currentLesson.blockEndIndex + 1)
+        currentIndex >= 0 -> firstLessonFrom(currentIndex + 1)
+        else -> {
+            val startIndex = entries.indexOfFirst { it.startTime > time }
+            if (startIndex < 0) null else firstLessonFrom(startIndex)
+        }
+    }
 
     return Evaluation(
         week = week,
-        current = current,
+        current = currentLesson?.toClassEntry(),
         currentBreak = currentBreak,
         next = next,
     )

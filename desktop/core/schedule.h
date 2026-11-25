@@ -20,6 +20,7 @@ struct TimeEntry {
     QString type;
     QTime start;
     QTime end;
+    bool interruptsSpan = true; // 仅 break 有意义；false 时连堂可以跨过
 };
 
 struct TimeLayout {
@@ -41,6 +42,7 @@ struct Rule {
     WeekParity parity = WeekParity::Any;
     QString subjectId;
     QString location; // null = 未覆盖
+    int span = 1;     // 从锚点起连续覆盖的 class 时间点数
 };
 
 struct Schedule {
@@ -56,8 +58,10 @@ struct Schedule {
 
 // 一节课的解析结果。location 为 null QString 表示无教室。
 struct ClassInfo {
-    QString slot;     // 时间点 id
-    QString slotName; // 当前时间表中该 entry 的显示名
+    QString slot;       // 当前物理时间点 id（不是连堂起点）
+    QString slotName;   // 当前时间表中该 entry 的显示名
+    QString blockStart; // 连堂起点 id；非连堂时等于 slot
+    int span = 1;       // 该规则覆盖的连续 class 时间点数
     QString subject;
     QString location;
 };
@@ -78,7 +82,7 @@ struct CurrentAndNext {
 
 // 解析 schedule.jsonc 文本。失败返回 false 并填充 error。
 // 会校验 formatVersion（必须为 2）、时间格式、layout/entry 结构、
-// weeks 表达式与 subject 引用。
+// weeks 表达式、subject 引用，以及 span 规则在每一套时间表中的合法性。
 bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error = nullptr);
 
 // 解析 "1-8,10" 形式的 weeks 表达式为闭区间列表。失败返回 false。
@@ -87,7 +91,8 @@ bool parseWeeks(const QString &expr, QVector<QPair<int, int>> &out);
 // 周次：semesterStart 起每 7 天一周；at 早于学期开始一律按第 1 周。
 int weekNumber(const QDateTime &at, const QDate &semesterStart);
 
-// 按 format.md 语义求值：起点闭终点开、规则取第一条命中、下一课不跨天。
+// 按 format.md 语义求值：起点闭终点开、规则取第一条命中、连堂覆盖解析、
+// 下一课跳过当前连堂块且不跨天。
 // layoutId 为空时使用 schedule.defaultTimeLayout；不存在的时间表返回空结果。
 CurrentAndNext currentAndNext(const Schedule &schedule, const QDateTime &at,
                               const QString &layoutId = QString());

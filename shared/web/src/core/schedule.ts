@@ -29,6 +29,8 @@ export interface TimeEntry {
   /** "HH:MM"，本地时间，start < end。 */
   start: string;
   end: string;
+  /** 仅对 break 有意义：默认 true；false 表示允许连堂跨过的普通短课间。 */
+  interruptsSpan?: boolean;
 }
 
 export interface TimeLayout {
@@ -62,6 +64,8 @@ export interface Rule {
   subject: string;
   /** 覆盖科目默认教室。 */
   location?: string;
+  /** 从锚点起连续覆盖的 class 时间点数，默认 1。 */
+  span?: number;
 }
 
 export interface Schedule {
@@ -78,6 +82,10 @@ export interface ClassEntry {
   slot: string;
   /** 当前时间表中该 entry 的 name。 */
   slotName: string;
+  /** 连堂块起点 id；非连堂时等于 slot。 */
+  blockStart: string;
+  /** 该规则覆盖的连续 class 时间点数；非连堂时为 1。 */
+  span: number;
   /** 科目 id（subjects 字典的 key）。 */
   subject: string;
   /** 解析后的教室：规则 location → 科目默认 location → null。 */
@@ -99,6 +107,47 @@ function toSeconds(hhmm: string): number {
     throw new Error(`schedule: 非法时间 "${String(hhmm)}"`);
   }
   return Number(m[1]) * 3600 + Number(m[2]) * 60;
+}
+
+/**
+ * 校验一条 span > 1 的规则在某一套时间表中是否成立：
+ * 锚点存在且为 class、后续 class 时间点足够、中间没有打断型 break。
+ */
+function validateSpanRule(
+  layoutId: string,
+  entries: TimeEntry[],
+  anchorId: string,
+  span: number,
+  context: string,
+): void {
+  const anchorIndex = entries.findIndex((entry) => entry.id === anchorId);
+  if (anchorIndex < 0) {
+    throw new Error(`schedule: ${context} 的 span ${span} 在时间表 "${layoutId}" 中锚点 "${anchorId}" 不存在`);
+  }
+  if (entries[anchorIndex].type !== "class") {
+    throw new Error(`schedule: ${context} 的 span ${span} 在时间表 "${layoutId}" 中锚点 "${anchorId}" 不是 class`);
+  }
+
+  let lastCoveredIndex = -1;
+  let remaining = span;
+  for (let i = anchorIndex; i < entries.length; i += 1) {
+    if (entries[i].type !== "class") continue;
+    remaining -= 1;
+    if (remaining === 0) {
+      lastCoveredIndex = i;
+      break;
+    }
+  }
+  if (lastCoveredIndex < 0) {
+    throw new Error(`schedule: ${context} 的 span ${span} 在时间表 "${layoutId}" 中 class 时间点不足`);
+  }
+
+  for (let i = anchorIndex + 1; i <= lastCoveredIndex; i += 1) {
+    const entry = entries[i];
+    if (entry.type === "break" && entry.interruptsSpan !== false) {
+      throw new Error(`schedule: ${context} 的 span ${span} 在时间表 "${layoutId}" 中跨过了打断型 break "${entry.id}"`);
+    }
+  }
 }
 
 /** 解析并校验 JSONC 课表文本。文件不合法时抛 Error。 */
@@ -141,6 +190,9 @@ export function parseSchedule(source: string): Schedule {
       if (entry.type !== "class" && entry.type !== "break") {
         throw new Error(`schedule: timeLayouts.${layoutId} 的 entry "${entry.id}" type 非法: ${String(entry.type)}`);
       }
+      if (entry.type === "break" && entry.interruptsSpan !== undefined && typeof entry.interruptsSpan !== "boolean") {
+        throw new Error(`schedule: timeLayouts.${layoutId} 的 break "${entry.id}" interruptsSpan 必须是布尔值`);
+      }
       const start = toSeconds(entry.start);
       const end = toSeconds(entry.end);
       if (start >= end) {
@@ -172,7 +224,17 @@ export function parseSchedule(source: string): Schedule {
         if (rule.weekParity !== undefined && rule.weekParity !== "odd" && rule.weekParity !== "even") {
           throw new Error(`schedule: 非法 weekParity "${String(rule.weekParity)}"`);
         }
+        if (rule.span !== undefined && (!Number.isInteger(rule.span) || rule.span < 1)) {
+          throw new Error(`schedule: grid.${day}.${slotId} 的 span 必须是 >= 1 的整数`);
+        }
         parseWeeks(rule.weeks); // 顺带校验 weeks 字符串
+
+        const span = rule.span ?? 1;
+        if (span > 1) {
+          for (const [layoutId, layout] of Object.entries(raw.timeLayouts)) {
+            validateSpanRule(layoutId, layout.entries, slotId, span, `grid.${day}.${slotId}`);
+          }
+        }
       }
     }
   }
@@ -221,25 +283,62 @@ export function weekNumber(at: Date, semesterStart: string): number {
   return Math.max(1, Math.floor(days / 7) + 1);
 }
 
-/** 取某天某个时间点在该周命中的第一条规则，解析为 ClassEntry。 */
-function resolveClassEntry(schedule: Schedule, day: DayKey, entry: TimeEntry, week: number): ClassEntry | null {
-  const rules = schedule.grid[day]?.[entry.id];
-  if (!rules) return null;
-  const hit = rules.find((r) => ruleMatches(r, week));
-  if (!hit) return null;
+function toClassEntry(
+  schedule: Schedule,
+  entry: TimeEntry,
+  rule: Rule,
+  blockStart: string,
+  span: number,
+): ClassEntry {
   return {
     slot: entry.id,
     slotName: entry.name,
-    subject: hit.subject,
-    location: hit.location ?? schedule.subjects[hit.subject].location ?? null,
+    blockStart,
+    span,
+    subject: rule.subject,
+    location: rule.location ?? schedule.subjects[rule.subject].location ?? null,
   };
+}
+
+/**
+ * 覆盖解析：给定 class 时间点 X，求它在第 week 周的课程与连堂信息。
+ * - 先由近到远找 X 之前本周命中、span 覆盖 X 的锚点规则；
+ * - 找不到时使用 X 自身第一条命中的规则。
+ */
+export function resolveEntry(
+  schedule: Schedule,
+  day: DayKey,
+  layout: TimeLayout,
+  entry: TimeEntry,
+  week: number,
+): ClassEntry | null {
+  if (entry.type !== "class") return null;
+  const classEntries = layout.entries.filter((e) => e.type === "class");
+  const targetIndex = classEntries.findIndex((e) => e.id === entry.id);
+  if (targetIndex < 0) return null;
+
+  for (let i = targetIndex - 1; i >= 0; i -= 1) {
+    const anchor = classEntries[i];
+    const hit = schedule.grid[day]?.[anchor.id]?.find((rule) => ruleMatches(rule, week));
+    if (!hit) continue;
+    const span = hit.span ?? 1;
+    if (span < 2) continue;
+    if (i + span > targetIndex) {
+      return toClassEntry(schedule, entry, hit, anchor.id, span);
+    }
+  }
+
+  const own = schedule.grid[day]?.[entry.id]?.find((rule) => ruleMatches(rule, week));
+  if (!own) return null;
+  return toClassEntry(schedule, entry, own, entry.id, own.span ?? 1);
 }
 
 /**
  * 当前课 / 下一课。
  * - 当前时段：按 entries 顺序取第一个 start <= t < end（起点闭、终点开）；
- *   break 产生 currentBreak，class 命中规则才有 current。
- * - 下一课：今天当前时刻之后（start > t）的 class entry 中，按顺序第一个有命中规则的；不跨天。
+ *   break 产生 currentBreak，class 经覆盖解析命中才有 current。
+ * - 下一课：当前课属于连堂块时跳过块内剩余 class 时间点；否则从 start > t 开始。
+ *   今天后续没有课则为 null，不跨天。
  * - 时间表：显式 layoutId，缺省用 meta.defaultTimeLayout。
  */
 export function currentAndNext(schedule: Schedule, at: Date, layoutId?: string): NowAndNext {
@@ -251,9 +350,9 @@ export function currentAndNext(schedule: Schedule, at: Date, layoutId?: string):
   const layout = schedule.timeLayouts[layoutKey];
   if (!layout) throw new Error(`schedule: 未知时间表 "${layoutKey}"`);
 
+  const classEntries = layout.entries.filter((entry) => entry.type === "class");
   let current: ClassEntry | null = null;
   let currentBreak: BreakEntry | null = null;
-  let next: ClassEntry | null = null;
 
   const active = layout.entries.find((entry) => {
     const start = toSeconds(entry.start);
@@ -264,14 +363,23 @@ export function currentAndNext(schedule: Schedule, at: Date, layoutId?: string):
     if (active.type === "break") {
       currentBreak = { id: active.id, name: active.name, start: active.start, end: active.end };
     } else {
-      current = resolveClassEntry(schedule, day, active, week);
+      current = resolveEntry(schedule, day, layout, active, week);
     }
   }
 
-  for (const entry of layout.entries) {
-    if (entry.type !== "class") continue;
-    if (toSeconds(entry.start) <= t) continue;
-    const resolved = resolveClassEntry(schedule, day, entry, week);
+  let nextStartIndex: number;
+  if (current) {
+    const blockStartIndex = classEntries.findIndex((entry) => entry.id === current?.blockStart);
+    const slotIndex = classEntries.findIndex((entry) => entry.id === current?.slot);
+    nextStartIndex = blockStartIndex >= 0 ? blockStartIndex + current.span : slotIndex + 1;
+  } else {
+    nextStartIndex = classEntries.findIndex((entry) => toSeconds(entry.start) > t);
+    if (nextStartIndex < 0) nextStartIndex = classEntries.length;
+  }
+
+  let next: ClassEntry | null = null;
+  for (let i = nextStartIndex; i < classEntries.length; i += 1) {
+    const resolved = resolveEntry(schedule, day, layout, classEntries[i], week);
     if (resolved) {
       next = resolved;
       break;

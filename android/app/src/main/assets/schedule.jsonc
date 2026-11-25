@@ -1,4 +1,4 @@
-// 高中固定课表示例：单双周轮换 + 多套作息
+// 高中固定课表示例：单双周轮换 + 连堂 + 多套作息
 // 与 docs/format.md 示例一内容一致
 {
   "formatVersion": 2,
@@ -18,6 +18,8 @@
         { "id": "p1", "name": "第1节", "type": "class", "start": "08:00", "end": "08:45" },
         { "id": "p2", "name": "第2节", "type": "class", "start": "08:55", "end": "09:40" },
         { "id": "p3", "name": "第3节", "type": "class", "start": "10:00", "end": "10:45" },
+        // 普通短课间：interruptsSpan 为 false，连堂可以跨过它
+        { "id": "recess", "name": "第3-4节课间", "type": "break", "start": "10:45", "end": "10:55", "interruptsSpan": false },
         { "id": "p4", "name": "第4节", "type": "class", "start": "10:55", "end": "11:40" },
         { "id": "lunch", "name": "午餐", "type": "break", "start": "11:40", "end": "13:30" },
         { "id": "p5", "name": "第5节", "type": "class", "start": "14:00", "end": "14:45" },
@@ -32,6 +34,8 @@
         { "id": "p1", "name": "第1节", "type": "class", "start": "08:10", "end": "08:55" },
         { "id": "p2", "name": "第2节", "type": "class", "start": "09:05", "end": "09:50" },
         { "id": "p3", "name": "第3节", "type": "class", "start": "10:10", "end": "10:55" },
+        // 与 regular 的 recess 同 id，同样不打断连堂
+        { "id": "recess", "name": "第3-4节课间", "type": "break", "start": "10:55", "end": "11:05", "interruptsSpan": false },
         { "id": "p4", "name": "第4节", "type": "class", "start": "11:05", "end": "11:50" },
         { "id": "lunch", "name": "午餐", "type": "break", "start": "11:50", "end": "13:40" },
         { "id": "p5", "name": "第5节", "type": "class", "start": "14:10", "end": "14:55" },
@@ -54,12 +58,12 @@
     "mon": {
       /* 第1节 */ "p1": [ { "weeks": "1-20", "subject": "chinese" } ],
       /* 第2节 */ "p2": [ { "weeks": "1-20", "subject": "math" } ],
-      /* 第3节：单周物理、双周化学 */
+      /* 第3节：单周物理连堂（第3-4节，可跨 recess），双周化学单节 */
       "p3": [
-        { "weeks": "1-20", "weekParity": "odd",  "subject": "physics" },
+        { "weeks": "1-20", "weekParity": "odd",  "subject": "physics", "span": 2 },
         { "weeks": "1-20", "weekParity": "even", "subject": "chemistry" },
       ],
-      /* 第4节无课 */ "p4": [],
+      /* 第4节：单周由 p3 的 span 规则覆盖，双周无课 */ "p4": [],
       /* 第5节 */ "p5": [ { "weeks": "1-20", "subject": "english" } ],
       /* 第6节：单周体育、双周物理 */
       "p6": [
