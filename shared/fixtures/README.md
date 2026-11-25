@@ -10,7 +10,7 @@ HoundClassTable 各平台（macOS、Windows/Linux、Android）各自原生实现
 ## 文件
 
 - `high-school.schedule.jsonc`：高中场景，格式 v2。两套时间表：默认的 `regular`（常规作息）与 `winter`（冬季作息，复用相同 entry id、整体后移 10 分钟）；固定课表 + 单双周轮换（`weekParity`）；单周第 3 节物理连堂到第 4 节（`span: 2`），两节之间是 `interruptsSpan: false` 的 `recess` 短课间；中午有 `lunch` break。`dayLayouts` 配置了 `mon`：第 9-18 周使用 `winter`，其余周次回退默认的 `regular`。学期 2025-09-01（周一）开始。
-- `university.schedule.jsonc`：大学场景，格式 v2。单套 `regular` 时间表；周次范围规则（`weeks` 区间与逗号列表）、前 8 周/后 8 周换课、教室覆盖（规则 `location` 覆盖科目默认教室），中午有 `lunch` break。不使用 `span`，用于验证缺省值：所有输出对象的 `blockStart == slot`、`span == 1`。**不配置 `dayLayouts`**，用于验证「未配置时行为完全等同旧版 v2」的兼容性。学期 2025-09-08（周一）开始。
+- `university.schedule.jsonc`：大学场景，格式 v2。单套 `regular` 时间表；周次范围规则（`weeks` 区间与逗号列表）、前 8 周/后 8 周换课、教室覆盖（规则 `location` 覆盖科目默认教室），中午有 `lunch` break。不使用 `span`，用于验证缺省值：所有输出对象的 `blockStart == slot`、`span == 1`。`programming` 带有可选 `shortName`，用于验证各端对该字段的解析。**不配置 `dayLayouts`**，用于验证「未配置时行为完全等同旧版 v2」的兼容性。学期 2025-09-08（周一）开始。
 - `invalid-span-across-break.schedule.jsonc`：**负向语料，不是有效课表**。基于 high-school，把第 3、4 节之间的短课间换成打断型「大课间」（省略 `interruptsSpan`，即默认 `true`），而 `p3` 仍声明 `span: 2`。四端解析器都必须拒绝该文件并报错，不能把 `span` 截断成 `1`。该文件**不出现在** `expected.json` 中。
 - `expected.json`：期望结果。每个 case 给出课表文件、求值时刻 `at`（带时区的本地时间）、可选的时间表 `layout`，以及期望的 `week` / `current` / `currentBreak` / `next`。
 

@@ -131,6 +131,8 @@ struct SubjectManagerView: View {
                 Form {
                     Section("基本信息") {
                         TextField("名称", text: stringBinding(\.name))
+                        TextField("简称", text: stringBinding(\.shortName),
+                                  prompt: Text("留空时自动缩写"))
                         TextField("教师", text: stringBinding(\.teacher))
                         TextField("默认教室", text: stringBinding(\.location))
                         ColorPicker("颜色", selection: colorBinding, supportsOpacity: false)
@@ -244,17 +246,21 @@ struct SubjectManagerView: View {
     private struct SubjectForm {
         var id: String
         var name: String
+        var shortName: String
         var teacher: String
         var location: String
         var colorHex: String
 
         static func blank(id: String) -> SubjectForm {
-            SubjectForm(id: id, name: "", teacher: "", location: "", colorHex: "#8E8E93")
+            SubjectForm(id: id, name: "", shortName: "", teacher: "", location: "",
+                        colorHex: "#8E8E93")
         }
 
-        init(id: String, name: String, teacher: String, location: String, colorHex: String) {
+        init(id: String, name: String, shortName: String, teacher: String, location: String,
+             colorHex: String) {
             self.id = id
             self.name = name
+            self.shortName = shortName
             self.teacher = teacher
             self.location = location
             self.colorHex = colorHex
@@ -263,6 +269,7 @@ struct SubjectManagerView: View {
         init(id: String, subject: Schedule.Subject) {
             self.init(id: id,
                       name: subject.name,
+                      shortName: subject.shortName ?? "",
                       teacher: subject.teacher ?? "",
                       location: subject.location ?? "",
                       colorHex: subject.color)
@@ -273,7 +280,8 @@ struct SubjectManagerView: View {
                 name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                 color: colorHex,
                 teacher: teacher.nilIfBlank,
-                location: location.nilIfBlank
+                location: location.nilIfBlank,
+                shortName: shortName.nilIfBlank
             )
         }
 
@@ -281,6 +289,7 @@ struct SubjectManagerView: View {
             guard let subject else { return false }
             return name.trimmingCharacters(in: .whitespacesAndNewlines) == subject.name
                 && colorHex == subject.color
+                && shortName.nilIfBlank == subject.shortName
                 && teacher.nilIfBlank == subject.teacher
                 && location.nilIfBlank == subject.location
         }

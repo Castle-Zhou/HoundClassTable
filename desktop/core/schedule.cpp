@@ -407,6 +407,8 @@ bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error)
         const QJsonObject obj = it.value().toObject();
         Subject subject;
         subject.name = obj.value(QStringLiteral("name")).toString();
+        if (obj.contains(QStringLiteral("shortName")))
+            subject.shortName = obj.value(QStringLiteral("shortName")).toString();
         subject.color = obj.value(QStringLiteral("color")).toString();
         subject.teacher = obj.value(QStringLiteral("teacher")).toString();
         if (obj.contains(QStringLiteral("location")))

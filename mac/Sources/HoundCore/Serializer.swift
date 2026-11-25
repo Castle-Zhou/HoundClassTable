@@ -6,8 +6,8 @@ import Foundation
 /// timeLayouts 与 subjects 的 key 排序输出，dayLayouts 按 mon...sun 排列且规则保持
 /// 数组顺序，grid 按 mon...sun 排列、星期内按默认时间表中 class 时间点的顺序排列，
 /// 只输出有非空规则的格子与有规则的 dayLayouts 日期。
-/// 可省略的默认值（span == 1、weekParity/teacher/location 为 nil）不会写出；
-/// break 的 interruptsSpan 始终显式写出，因此 parse → serialize → parse 稳定。
+/// 可省略的默认值（span == 1、weekParity/teacher/location 为 nil、shortName 为 nil 或空）
+/// 不会写出；break 的 interruptsSpan 始终显式写出，因此 parse → serialize → parse 稳定。
 public func serializeSchedule(_ schedule: Schedule) -> String {
     var sections = [
         metaSection(schedule),
@@ -252,8 +252,11 @@ private func timeEntryObject(_ entry: Schedule.TimeEntry) -> String {
 private func subjectObject(_ subject: Schedule.Subject) -> String {
     var fields = [
         "\"name\": \(jsonQuoted(subject.name))",
-        "\"color\": \(jsonQuoted(subject.color))",
     ]
+    if let shortName = subject.shortName, !shortName.isEmpty {
+        fields.append("\"shortName\": \(jsonQuoted(shortName))")
+    }
+    fields.append("\"color\": \(jsonQuoted(subject.color))")
     if let teacher = subject.teacher {
         fields.append("\"teacher\": \(jsonQuoted(teacher))")
     }

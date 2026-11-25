@@ -123,16 +123,20 @@ public struct Schedule: Codable, Equatable {
 
     public struct Subject: Codable, Equatable {
         public var name: String
+        /// 可选简称；省略时由 UI 自行缩写。
+        public var shortName: String?
         public var color: String
         public var teacher: String?
         /// 科目默认教室，可被规则的 location 覆盖。
         public var location: String?
 
-        public init(name: String, color: String, teacher: String? = nil, location: String? = nil) {
+        public init(name: String, color: String, teacher: String? = nil, location: String? = nil,
+                    shortName: String? = nil) {
             self.name = name
             self.color = color
             self.teacher = teacher
             self.location = location
+            self.shortName = shortName
         }
     }
 
@@ -284,11 +288,22 @@ public func parseSchedule(jsonc: String) throws -> Schedule {
 
 /// 归一化可省略的默认值与等价写法，保证 parse → serialize → parse 后模型稳定：
 /// span == 1 视为 nil；interruptsSpan == true（默认）视为 nil，false 保留；
+/// 空简称视为未设置（与省略等价，序列化时也不会输出）；
 /// 空规则格子、空星期与空的 dayLayouts 日期视为不存在（与省略等价，序列化时也不会输出）。
 private func normalizeParsedSchedule(_ schedule: Schedule) -> Schedule {
     var schedule = schedule
 
     schedule.dayLayouts = schedule.dayLayouts.filter { !$0.value.isEmpty }
+
+    var subjects: [String: Schedule.Subject] = [:]
+    for (subjectId, subject) in schedule.subjects {
+        var subject = subject
+        if subject.shortName?.isEmpty == true {
+            subject.shortName = nil
+        }
+        subjects[subjectId] = subject
+    }
+    schedule.subjects = subjects
 
     var layouts: [String: Schedule.TimeLayout] = [:]
     for (layoutId, layout) in schedule.timeLayouts {

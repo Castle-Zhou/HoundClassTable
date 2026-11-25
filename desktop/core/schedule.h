@@ -30,6 +30,7 @@ struct TimeLayout {
 
 struct Subject {
     QString name;
+    QString shortName; // null = 未设置，UI 自行缩写
     QString color;
     QString teacher;
     QString location; // null = 无默认教室

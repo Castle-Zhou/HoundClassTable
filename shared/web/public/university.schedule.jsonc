@@ -28,7 +28,7 @@
   "subjects": {
     // 科目可以带默认教室，规则里的 location 会覆盖它
     "calculus":    { "name": "高等数学",   "color": "#4A90D9", "teacher": "王教授", "location": "A-101" },
-    "programming": { "name": "程序设计基础", "color": "#50A14F", "teacher": "李老师" },
+    "programming": { "name": "程序设计基础", "shortName": "程序设计", "color": "#50A14F", "teacher": "李老师" },
     "english":     { "name": "大学英语",   "color": "#E5C07B", "teacher": "Smith" },
     "physics":     { "name": "大学物理",   "color": "#C678DD" },
   },

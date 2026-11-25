@@ -63,6 +63,38 @@ final class SerializerTests: XCTestCase {
         _ = try assertRoundTrip(try fixture("university.schedule.jsonc"))
     }
 
+    func testSubjectShortNameRoundTrip() throws {
+        let schedule = Schedule(
+            meta: .init(name: "简称测试", semesterStart: "2025-09-01",
+                        defaultTimeLayout: "regular"),
+            timeLayouts: ["regular": .init(name: "常规作息", entries: [
+                .init(id: "p1", name: "第1节", type: .class, start: "08:00", end: "08:45"),
+            ])],
+            subjects: [
+                "programming": .init(name: "程序设计基础", color: "#50A14F",
+                                     teacher: "李老师", shortName: "程序设计"),
+                "math": .init(name: "数学", color: "#2980B9", shortName: ""),
+            ],
+            grid: ["mon": ["p1": [Schedule.Rule(weeks: "1-16", subject: "programming")]]]
+        )
+
+        let serialized = serializeSchedule(schedule)
+        XCTAssertTrue(serialized.contains(
+            "\"programming\": { \"name\": \"程序设计基础\", \"shortName\": \"程序设计\", "
+                + "\"color\": \"#50A14F\", \"teacher\": \"李老师\" }"
+        ))
+        XCTAssertTrue(serialized.contains(
+            "\"math\": { \"name\": \"数学\", \"color\": \"#2980B9\" }"
+        ))
+        XCTAssertEqual(serialized.components(separatedBy: "\"shortName\"").count - 1, 1,
+                       "只有非空简称才写出")
+
+        let reparsed = try parseSchedule(jsonc: serialized)
+        XCTAssertEqual(reparsed.subjects["programming"]?.shortName, "程序设计")
+        XCTAssertNil(reparsed.subjects["math"]?.shortName, "空简称应视为未设置")
+        _ = try assertRoundTrip(serialized)
+    }
+
     func testHandWrittenSpanAndBreakRoundTrip() throws {
         let text = """
         {

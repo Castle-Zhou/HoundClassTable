@@ -2,17 +2,35 @@ import Combine
 import Foundation
 import HoundCore
 
+/// 连堂块中一个实际的上课时间段。
+struct TodayBlockSegment: Identifiable, Equatable {
+    let id: String
+    let startMinutes: Int
+    let endMinutes: Int
+}
+
 /// 今日的一个课程块（连堂只出现一次）。
 struct TodayBlock: Identifiable {
     /// 连堂起点的时间点 id。
     let id: String
     let start: String
     let end: String
+    let startMinutes: Int
+    let endMinutes: Int
+    /// 各节实际时间段；连堂中间的短课间表现为相邻 segment 之间的空隙。
+    let segments: [TodayBlockSegment]
     /// “第3节”或“第3-4节”。
     let title: String
     let entry: ClassEntry
     let subject: Schedule.Subject?
     let isCurrent: Bool
+}
+
+/// Bar 的三种展示状态。
+enum BarPhase {
+    case current(TodayBlock)
+    case next(TodayBlock, minutesUntil: Int)
+    case finished
 }
 
 /// 课表尚未加载时的编辑失败原因。
@@ -309,22 +327,83 @@ final class AppModel: ObservableObject {
             else { continue }
 
             let slots = blockSlots(for: entry, dayKey: dayKey, week: week)
-            let start = layout.entries.first(where: { $0.id == slots.first })?.start
-                ?? layoutEntry.start
-            let end = layout.entries.first(where: { $0.id == slots.last })?.end
-                ?? layoutEntry.end
+            let blockEntries = slots.compactMap { slotId in
+                layout.entries.first(where: { $0.id == slotId })
+            }
+            let segments = blockEntries.compactMap { item -> TodayBlockSegment? in
+                guard let start = minutesOfDay(item.start),
+                      let end = minutesOfDay(item.end),
+                      end > start
+                else { return nil }
+                return TodayBlockSegment(id: item.id, startMinutes: start, endMinutes: end)
+            }
+            let start = blockEntries.first?.start ?? layoutEntry.start
+            let end = blockEntries.last?.end ?? layoutEntry.end
+            let startMinutes = segments.first?.startMinutes ?? minutesOfDay(start) ?? 0
+            let endMinutes = segments.last?.endMinutes ?? minutesOfDay(end) ?? startMinutes
+            let nowMinutes = Self.currentMinuteOfDay()
             result.append(TodayBlock(
                 id: entry.blockStart,
                 start: start,
                 end: end,
+                startMinutes: startMinutes,
+                endMinutes: endMinutes,
+                segments: segments,
                 title: blockTitle(for: entry, dayKey: dayKey, week: week),
                 entry: entry,
                 subject: subject(for: entry),
-                isCurrent: now.current?.blockStart == entry.blockStart
+                isCurrent: startMinutes <= nowMinutes && nowMinutes < endMinutes
             ))
         }
 
-        return result.sorted { $0.start < $1.start }
+        return result.sorted { $0.startMinutes < $1.startMinutes }
+    }
+
+    // MARK: - Bar 展示
+
+    /// 当前时刻的 Bar 状态：正在上的块、下一块或今日结束。
+    var barPhase: BarPhase {
+        let blocks = todayBlocks
+        let nowMinutes = Self.currentMinuteOfDay()
+        if let current = blocks.first(where: {
+            $0.startMinutes <= nowMinutes && nowMinutes < $0.endMinutes
+        }) {
+            return .current(current)
+        }
+        if let next = blocks.first(where: { $0.startMinutes > nowMinutes }) {
+            return .next(next, minutesUntil: next.startMinutes - nowMinutes)
+        }
+        return .finished
+    }
+
+    /// 科目简称：优先使用 subjects.shortName，未配置时自动缩写。
+    func shortName(for entry: ClassEntry) -> String {
+        let subject = subject(for: entry)
+        if let custom = subject?.shortName?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty {
+            return custom
+        }
+        return Self.abbreviatedName(subject?.name ?? entry.subject)
+    }
+
+    static func currentMinuteOfDay(for date: Date = Date()) -> Int {
+        let components = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return (components.hour ?? 0) * 60 + (components.minute ?? 0)
+    }
+
+    /// 去掉括号内容与结尾的 I/II/A 等编号，再取前 4 个字符。
+    static func abbreviatedName(_ name: String) -> String {
+        var text = name
+            .replacingOccurrences(of: "（[^）]*）", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\([^)]*\\)", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while let last = text.last, last.isASCII, last.isLetter {
+            text.removeLast()
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = text.isEmpty ? name : text
+        return String(base.prefix(4))
     }
 
     /// 菜单栏标题：正在上课时显示科目名（连堂时带块范围），否则显示“课表”。

@@ -34,7 +34,7 @@ Connection: close
 
 - 状态码 `200`，`Content-Type: application/json`。
 - 顶层字段与 [`format.md`](format.md) 一致：`formatVersion`、`meta`、`timeLayouts`、`dayLayouts`、`subjects`、`grid`。
-- 可选字段遵循 format.md 的省略语义：`dayLayouts` 为空时省略；规则与时间点中取默认值的可选字段（`weekParity`、`span`、`location`、`interruptsSpan`、科目的 `teacher` / `location`）省略。
+- 可选字段遵循 format.md 的省略语义：`dayLayouts` 为空时省略；规则与时间点中取默认值的可选字段（`weekParity`、`span`、`location`、`interruptsSpan`、科目的 `shortName` / `teacher` / `location`）省略。
 - 数据来自 App 当前内存中的课表；保存或外部改动重载后，下一次请求即返回新内容，无需重启服务。
 
 示例（省略部分时间点与格子规则）：
@@ -57,7 +57,7 @@ Connection: close
     }
   },
   "subjects": {
-    "math": { "name": "数学", "color": "#4C6FFF" }
+    "math": { "name": "数学", "shortName": "数", "color": "#4C6FFF" }
   },
   "grid": {
     "mon": {

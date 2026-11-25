@@ -124,14 +124,16 @@
 科目字典。key 为科目 id（字符串，建议小写英文），value：
 
 ```jsonc
-"physics": {
-  "name": "物理",            // 显示名，必填
-  "color": "#8E44AD",        // "#RRGGBB" 十六进制颜色，必填
-  "teacher": "张老师",        // 可选
-  "location": "B-201",       // 可选，该科目的默认教室
+"programming": {
+  "name": "程序设计与算法基础I", // 显示名，必填
+  "shortName": "程序设计",       // 可选，空间有限时的简称
+  "color": "#50A14F",           // "#RRGGBB" 十六进制颜色，必填
+  "teacher": "李老师",           // 可选
+  "location": "B-203",          // 可选，该科目的默认教室
 }
 ```
 
+- `shortName` 是**可选简称**，用于菜单栏、课表格子等空间有限的展示；省略或为空字符串时视为未设置，由各端 UI 自行决定如何缩写。读取端不校验长度，也不要求它是 `name` 的子串。
 - `location` 是**默认教室**，可被 grid 规则中的 `location` 覆盖。
 
 ### grid
@@ -409,7 +411,7 @@
   "subjects": {
     // 科目可以带默认教室，规则里的 location 会覆盖它
     "calculus":    { "name": "高等数学",   "color": "#4A90D9", "teacher": "王教授", "location": "A-101" },
-    "programming": { "name": "程序设计基础", "color": "#50A14F", "teacher": "李老师" },
+    "programming": { "name": "程序设计基础", "shortName": "程序设计", "color": "#50A14F", "teacher": "李老师" },
     "english":     { "name": "大学英语",   "color": "#E5C07B", "teacher": "Smith" },
     "physics":     { "name": "大学物理",   "color": "#C678DD" },
   },

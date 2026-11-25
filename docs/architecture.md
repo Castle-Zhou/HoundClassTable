@@ -31,8 +31,7 @@ flowchart TB
 
     subgraph mac[macOS · SwiftUI]
         macApp[App<br>GUI 编辑]
-        macBar[Bar<br>NSPanel 置顶浮窗]
-        macMenu[菜单栏<br>MenuBarExtra]
+        macMenu[菜单栏<br>NSStatusItem + NSMenu]
         macWidget[WidgetKit 小组件<br>App Group 共享文件]
         macCli[houndctl<br>CLI helper]
         macServer[内嵌 Web 服务<br>Network.framework · 只读 REST]
@@ -100,8 +99,7 @@ android/          Android Kotlin 工程
 完整原生 SwiftUI App，功能最全：
 
 - **GUI 编辑**：课表、时间槽、科目、周次规则的完整编辑。
-- **Bar**：NSPanel 无边框置顶浮窗，展示当前/下一节课。
-- **菜单栏**：MenuBarExtra。
+- **菜单栏**：NSStatusItem + NSMenu。顶部当前课/下一节状态为自定义视图（含连堂分段进度），其余课程列表与操作均为原生菜单项。
 - **WidgetKit 小组件**：通过 App Group 共享课表文件。
 - **CLI**：`houndctl` helper，输出当前/下一节课的 JSON。
 - **内嵌 Web 服务**：`HoundWeb` 库（Network.framework `NWListener`）固定监听 `127.0.0.1:8787`，托管 `shared/web` 构建产物，提供只读 REST：`GET /api/schedule`、`GET /api/now`、`GET /api/health`；无鉴权，契约见 [`api.md`](api.md)。App 层 `WebServiceController` 实现数据源并在退出时停服。
@@ -147,7 +145,7 @@ Kotlin：
 - `docs/format.md`（v2）、`docs/runtime.md` 定稿。v2 将时间表与课程表分离，时间点使用稳定 id，支持 break、多套作息、连堂（`span` / `interruptsSpan`）与按星期/周次选择时间表（`dayLayouts`）。
 - `shared/fixtures`：两份示例课表 + `expected.json`（31 个 case）+ 非法跨大课间负向语料。
 - 四端最小内核：JSONC 解析、时间表解析、按天选择时间表、周次计算、当前课/下一课/当前休息/连堂覆盖求值；fixtures 31 个 case，四端均通过 31/31。
-- `mac/` 只读展示 + 编辑器：默认路径与首次启动示例、文件/目录监听与防抖重载、课表网格（连堂合并渲染）、当前课高亮、周次导航、菜单栏今日课程、置顶悬浮 Bar；支持格子规则编辑、科目管理、时间表时间轴编辑、按星期设置时间表规则、快速排课、连堂 span 校验、规范化 JSONC 保存与外部修改冲突检测。
+- `mac/` 只读展示 + 编辑器：默认路径与首次启动示例、文件/目录监听与防抖重载、课表网格（连堂合并渲染）、当前课高亮、周次导航、菜单栏状态面板（当前课进度/下一节/今日结束）；支持格子规则编辑、科目管理、时间表时间轴编辑、按星期设置时间表规则、快速排课、连堂 span 校验、规范化 JSONC 保存与外部修改冲突检测。
 - `mac/` 内嵌只读 Web 服务：`HoundWeb` 监听 `127.0.0.1:8787`，提供 `GET /api/schedule`、`GET /api/now`、`GET /api/health`，托管 `shared/web/dist` 静态资源；菜单栏可打开浏览器视图，App 退出时停服。契约见 [`api.md`](api.md)。
 - `desktop/`：core 静态库、占位 GUI、`houndctl` CLI（支持 `--layout`）、CTest。
 - `android/`：`:core` 内核、Compose 占位页。

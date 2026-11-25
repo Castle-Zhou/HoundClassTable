@@ -2,15 +2,43 @@ import AppKit
 
 /// 让 SwiftPM 直接启动的可执行文件表现为菜单栏附属 App：
 /// 不在 Dock 显示、不自动打开主窗口、关闭主窗口后仍驻留菜单栏。
+@main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var model: AppModel?
+    private var webService: WebServiceController?
+    private var mainWindow: MainWindowController?
+    private var statusMenu: StatusMenuController?
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         // accessory：无 Dock 图标、不进入 Cmd+Tab，但可以显示普通窗口。
         NSApp.setActivationPolicy(.accessory)
+        installMainMenu()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        installMainMenu()
+        let model = AppModel()
+        let webService = WebServiceController(model: model)
+        let mainWindow = MainWindowController(model: model)
+        let statusMenu = StatusMenuController(model: model,
+                                              mainWindow: mainWindow,
+                                              webService: webService)
+        self.model = model
+        self.webService = webService
+        self.mainWindow = mainWindow
+        self.statusMenu = statusMenu
+        webService.start()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        webService?.stop()
     }
 
     /// 提供最基本的应用菜单，让 Cmd+W 能关闭主窗口、Cmd+Q 能退出。

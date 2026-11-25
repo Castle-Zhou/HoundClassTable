@@ -210,6 +210,8 @@ data class TimeLayout(
 @Serializable
 data class Subject(
     val name: String,
+    /** 可选简称；省略时由 UI 自行缩写。 */
+    val shortName: String? = null,
     val color: String,
     val teacher: String? = null,
     /** 默认教室，可被 grid 规则的 location 覆盖。 */

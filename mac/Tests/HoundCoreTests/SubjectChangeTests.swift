@@ -74,12 +74,14 @@ final class SubjectChangeTests: XCTestCase {
 
     func testAddNewSubject() throws {
         var editor = ScheduleEditor(schedule: try highSchool())
-        let newSubject = Schedule.Subject(name: "信息技术", color: "#123456")
+        let newSubject = Schedule.Subject(name: "信息技术", color: "#123456",
+                                          shortName: "信息")
 
         try editor.applySubjectChanges([
             SubjectChange(originalId: nil, newId: "it", subject: newSubject),
         ])
 
         XCTAssertEqual(editor.schedule.subjects["it"], newSubject)
+        XCTAssertEqual(editor.schedule.subjects["it"]?.shortName, "信息")
     }
 }

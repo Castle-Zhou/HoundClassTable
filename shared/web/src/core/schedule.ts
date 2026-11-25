@@ -49,6 +49,8 @@ export interface BreakEntry {
 
 export interface Subject {
   name: string;
+  /** 可选简称；省略时由 UI 自行缩写。 */
+  shortName?: string;
   color: string;
   teacher?: string;
   /** 科目默认教室，可被规则 location 覆盖。 */
