@@ -5,8 +5,7 @@ import SwiftUI
 struct MenuBarContent: View {
     @ObservedObject var model: AppModel
     @ObservedObject var bar: BarPanelController
-
-    @Environment(\.openWindow) private var openWindow
+    let mainWindow: MainWindowController
 
     var body: some View {
         if let error = model.loadError {
@@ -58,7 +57,6 @@ struct MenuBarContent: View {
     }
 
     private func openMainWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        openWindow(id: "main")
+        mainWindow.show()
     }
 }

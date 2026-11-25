@@ -1,12 +1,16 @@
+import AppKit
+import Foundation
 import HoundCore
 import SwiftUI
 
-/// 课表网格：星期 × 节次，当前课高亮，支持切换查看周次。
+/// 课表网格：星期 × 节次，当前课高亮，支持切换查看周次，点击格子编辑。
 struct TimetableView: View {
     @ObservedObject var model: AppModel
 
+    @State private var editingCell: CellEditContext?
+    @State private var showingSubjectManager = false
+
     private static let dayKeys = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-    private static let dayLabels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 
     private var todayKey: String {
         ScheduleInstant(date: Date(), timeZone: .current).weekdayKey
@@ -15,8 +19,14 @@ struct TimetableView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
+            if model.externalChangeDetected {
+                externalChangeBanner
+            }
             if let error = model.loadError {
                 errorBanner(error)
+            }
+            if let saveError = model.saveError {
+                saveErrorBanner(saveError)
             }
             nowBanner
             grid
@@ -24,6 +34,19 @@ struct TimetableView: View {
         .padding(16)
         .frame(minWidth: 900, minHeight: 560)
         .navigationTitle(model.schedule?.meta.name ?? "HoundClassTable")
+        .sheet(item: $editingCell) { context in
+            CellEditorView(model: model, dayKey: context.dayKey, slotId: context.slotId) { slotId in
+                editingCell = CellEditContext(dayKey: context.dayKey, slotId: slotId)
+            }
+        }
+        .alert("文件已在磁盘上修改", isPresented: saveConflictBinding) {
+            Button("覆盖保存", role: .destructive) { model.forceSave() }
+            Button("重新加载") { model.reloadDiscardingChanges() }
+            Button("取消", role: .cancel) { model.cancelSaveConflict() }
+        } message: {
+            Text("保存前检测到磁盘上的课表文件已被其他程序修改。"
+                + "覆盖保存会丢弃磁盘上的改动；重新加载会丢弃当前未保存的修改。")
+        }
     }
 
     // MARK: - 顶部
@@ -42,32 +65,108 @@ struct TimetableView: View {
 
             Spacer()
 
+            saveControls
+
             if !model.followsCurrentWeek {
                 Button("回到本周") { model.backToCurrentWeek() }
                     .buttonStyle(.bordered)
             }
 
-            HStack(spacing: 4) {
-                Button {
-                    model.goToPreviousWeek()
-                } label: {
-                    Image(systemName: "chevron.left")
-                }
-                .disabled(model.displayWeek <= 1)
+            weekNavigator
+        }
+    }
 
-                Text("第 \(model.displayWeek) 周")
-                    .font(.headline.monospacedDigit())
-                    .frame(minWidth: 76)
+    /// 保存按钮 + 未保存标记 + 科目管理入口。
+    private var saveControls: some View {
+        HStack(spacing: 8) {
+            if model.isDirty {
+                Text("未保存")
+                    .font(.caption.bold())
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(.orange.opacity(0.15), in: Capsule())
+            }
 
+            if model.isDirty {
                 Button {
-                    model.goToNextWeek()
+                    model.save()
                 } label: {
-                    Image(systemName: "chevron.right")
+                    Label("保存", systemImage: "externaldrive")
                 }
-                .disabled(model.displayWeek >= model.maxWeek)
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut("s", modifiers: .command)
+                .help("保存课表文件")
+            } else {
+                Button {
+                    model.save()
+                } label: {
+                    Label("保存", systemImage: "externaldrive")
+                }
+                .buttonStyle(.bordered)
+                .disabled(true)
+                .help("没有未保存的修改")
+            }
+
+            Button {
+                showingSubjectManager = true
+            } label: {
+                Label("科目", systemImage: "square.stack.3d.up")
             }
             .buttonStyle(.bordered)
+            .sheet(isPresented: $showingSubjectManager) {
+                SubjectManagerView(model: model)
+            }
         }
+    }
+
+    private var weekNavigator: some View {
+        HStack(spacing: 4) {
+            Button {
+                model.goToPreviousWeek()
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .disabled(model.displayWeek <= 1)
+
+            Text("第 \(model.displayWeek) 周")
+                .font(.headline.monospacedDigit())
+                .frame(minWidth: 76)
+
+            Button {
+                model.goToNextWeek()
+            } label: {
+                Image(systemName: "chevron.right")
+            }
+            .disabled(model.displayWeek >= model.maxWeek)
+        }
+        .buttonStyle(.bordered)
+    }
+
+    private var externalChangeBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .foregroundStyle(.orange)
+            Text("课表文件已被外部修改，当前显示的是未保存的内存版本。")
+                .font(.callout)
+            Spacer()
+            Button("重新加载") { model.reloadDiscardingChanges() }
+                .help("丢弃当前修改，按磁盘内容重新加载")
+            Button("保留我的修改") { model.dismissExternalChange() }
+                .buttonStyle(.borderedProminent)
+                .help("保留内存修改，稍后可覆盖保存")
+        }
+        .padding(8)
+        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var saveConflictBinding: Binding<Bool> {
+        Binding(
+            get: { model.pendingSaveConflict },
+            set: { presented in
+                if !presented { model.cancelSaveConflict() }
+            }
+        )
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -82,6 +181,18 @@ struct TimetableView: View {
         }
         .padding(8)
         .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func saveErrorBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "xmark.octagon.fill")
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.callout)
+            Spacer()
+        }
+        .padding(8)
+        .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var nowBanner: some View {
@@ -138,7 +249,7 @@ struct TimetableView: View {
         GeometryReader { geometry in
             let availableWidth = max(0, geometry.size.width - Self.timeColumnWidth)
             let dayWidth = max(Self.minimumDayWidth,
-                               availableWidth / CGFloat(Self.dayKeys.count))
+                               (availableWidth / CGFloat(Self.dayKeys.count)).rounded(.down))
             let contentWidth = Self.timeColumnWidth + dayWidth * CGFloat(Self.dayKeys.count)
 
             ScrollView([.horizontal, .vertical]) {
@@ -146,8 +257,8 @@ struct TimetableView: View {
                     HStack(spacing: 0) {
                         cornerCell
                             .frame(width: Self.timeColumnWidth)
-                        ForEach(Array(Self.dayKeys.enumerated()), id: \.offset) { index, key in
-                            weekdayHeaderCell(key: key, label: Self.dayLabels[index])
+                        ForEach(Array(Self.dayKeys.enumerated()), id: \.offset) { _, key in
+                            weekdayHeaderCell(key: key, label: weekdayLabel(for: key))
                                 .frame(width: dayWidth)
                         }
                     }
@@ -232,6 +343,8 @@ struct TimetableView: View {
         let isBlockStart = blockSlots.first == slotId
         let isBlockEnd = blockSlots.last == slotId
         let tint = resolved.map { color(for: $0) } ?? .gray
+        // 连堂块内任意一节都编辑块起点；空单元格编辑自身。
+        let editSlotId = resolved?.blockStart ?? slotId
 
         // 只有块起点显示科目内容；块内后续行只保留连续背景
         let showsContent = resolved != nil && isBlockStart
@@ -250,17 +363,25 @@ struct TimetableView: View {
             return model.blockSlots(for: current)
         }()
         let isCurrent = currentSlots.contains(slotId)
+        // 当前课：整块填充科目色（与左侧竖条一致），用对比色文字；其余课程保持浅底 + 竖条。
+        let foreground = isCurrent ? contrastingTextColor(for: tint) : Color.primary
+        let secondary = isCurrent ? foreground.opacity(0.78) : Color.secondary
 
         return ZStack(alignment: .topLeading) {
             if let resolved {
-                Rectangle()
-                    .fill(tint.opacity(0.16))
-                Rectangle()
-                    .fill(tint)
-                    .frame(width: 4)
-                    .frame(maxHeight: .infinity)
+                // 背景与左侧色条作为整体裁剪，四条圆角由同一个形状决定。
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(isCurrent ? tint : tint.opacity(0.16))
+                    if !isCurrent {
+                        Rectangle()
+                            .fill(tint)
+                            .frame(width: 4)
+                    }
+                }
+                .clipShape(shape)
                 if showsContent {
-                    subjectContent(resolved)
+                    subjectContent(resolved, foreground: foreground, secondary: secondary)
                         .padding(.leading, 11)
                         .padding(7)
                 }
@@ -276,31 +397,47 @@ struct TimetableView: View {
                 horizontalDivider
             }
         }
-        .overlay(alignment: .leading) { verticalDivider }
-        .overlay {
-            if isCurrent {
-                currentHighlight(tint: tint, isStart: isBlockStart, isEnd: isBlockEnd)
+        .overlay(alignment: .leading) {
+            if resolved == nil {
+                verticalDivider
             }
         }
-        .clipShape(shape)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            // SwiftPM 直接启动时窗口可能不是 key window，先激活再开 sheet。
+            NSApp.activate(ignoringOtherApps: true)
+            editingCell = CellEditContext(dayKey: dayKey, slotId: editSlotId)
+        }
     }
 
-    private func subjectContent(_ entry: ClassEntry) -> some View {
+    /// 根据背景亮度选择黑或白文字。
+    private func contrastingTextColor(for background: Color) -> Color {
+        guard let srgb = NSColor(background).usingColorSpace(.sRGB) else { return .white }
+        let luminance = 0.2126 * srgb.redComponent
+            + 0.7152 * srgb.greenComponent
+            + 0.0722 * srgb.blueComponent
+        return luminance > 0.6 ? .black : .white
+    }
+
+    private func subjectContent(_ entry: ClassEntry,
+                                foreground: Color,
+                                secondary: Color) -> some View {
         let subject = model.subject(for: entry)
         return VStack(alignment: .leading, spacing: 3) {
             Text(subject?.name ?? entry.subject)
                 .font(.callout.bold())
+                .foregroundStyle(foreground)
                 .lineLimit(2)
             if let location = entry.location, !location.isEmpty {
                 Label(location, systemImage: "mappin.and.ellipse")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(secondary)
                     .lineLimit(1)
             }
             if let teacher = subject?.teacher, !teacher.isEmpty {
                 Text(teacher)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -309,31 +446,6 @@ struct TimetableView: View {
     }
 
     /// 当前课高亮整个连堂块：上下边只画在块的首尾，左右边每行连续。
-    private func currentHighlight(tint: Color, isStart: Bool, isEnd: Bool) -> some View {
-        ZStack {
-            Rectangle()
-                .fill(tint)
-                .frame(width: 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Rectangle()
-                .fill(tint)
-                .frame(width: 2)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-            if isStart {
-                Rectangle()
-                    .fill(tint)
-                    .frame(height: 2)
-                    .frame(maxHeight: .infinity, alignment: .top)
-            }
-            if isEnd {
-                Rectangle()
-                    .fill(tint)
-                    .frame(height: 2)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-            }
-        }
-    }
-
     private var horizontalDivider: some View {
         Rectangle()
             .fill(.quaternary.opacity(0.7))
@@ -366,6 +478,30 @@ struct TimetableView: View {
     }
 }
 
+// MARK: - 共享辅助
+
+/// 星期 key 的中文名，与 docs/format.md 的 grid key 对应。
+func weekdayLabel(for dayKey: String) -> String {
+    switch dayKey {
+    case "mon": return "周一"
+    case "tue": return "周二"
+    case "wed": return "周三"
+    case "thu": return "周四"
+    case "fri": return "周五"
+    case "sat": return "周六"
+    case "sun": return "周日"
+    default: return dayKey
+    }
+}
+
+extension String {
+    /// 去掉首尾空白；结果为空时返回 nil，用于可省略字段。
+    var nilIfBlank: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
 extension Color {
     /// 解析 "#RRGGBB"；非法值回退为灰色。
     init(hex: String) {
@@ -380,5 +516,14 @@ extension Color {
             green: Double((number >> 8) & 0xFF) / 255,
             blue: Double(number & 0xFF) / 255
         )
+    }
+
+    /// 转为 "#RRGGBB"；无法转换到 sRGB 时回退为灰色。
+    var hexString: String {
+        guard let rgb = NSColor(self).usingColorSpace(.sRGB) else { return "#8E8E93" }
+        let red = Int((rgb.redComponent * 255).rounded())
+        let green = Int((rgb.greenComponent * 255).rounded())
+        let blue = Int((rgb.blueComponent * 255).rounded())
+        return String(format: "#%02X%02X%02X", red, green, blue)
     }
 }

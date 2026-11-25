@@ -1,0 +1,43 @@
+import AppKit
+
+/// 让 SwiftPM 直接启动的可执行文件表现为菜单栏附属 App：
+/// 不在 Dock 显示、不自动打开主窗口、关闭主窗口后仍驻留菜单栏。
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // accessory：无 Dock 图标、不进入 Cmd+Tab，但可以显示普通窗口。
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        installMainMenu()
+    }
+
+    /// 提供最基本的应用菜单，让 Cmd+W 能关闭主窗口、Cmd+Q 能退出。
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appItem = NSMenuItem()
+        mainMenu.addItem(appItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "退出 HoundClassTable",
+                        action: #selector(NSApplication.terminate(_:)),
+                        keyEquivalent: "q")
+        appItem.submenu = appMenu
+
+        let fileItem = NSMenuItem()
+        mainMenu.addItem(fileItem)
+        let fileMenu = NSMenu(title: "文件")
+        fileMenu.addItem(withTitle: "关闭窗口",
+                         action: #selector(NSWindow.performClose(_:)),
+                         keyEquivalent: "w")
+        fileItem.submenu = fileMenu
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    /// 关闭主窗口后不退出，菜单栏仍然可用。
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+}

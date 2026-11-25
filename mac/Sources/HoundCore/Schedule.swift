@@ -10,18 +10,39 @@ public struct Schedule: Codable, Equatable {
     /// key 为 "mon"..."sun"；第二层 key 为时间点 id，每格为周次规则数组。
     public var grid: [String: [String: [Rule]]]
 
+    public init(formatVersion: Int = 2, meta: Meta,
+                timeLayouts: [String: TimeLayout], subjects: [String: Subject],
+                grid: [String: [String: [Rule]]]) {
+        self.formatVersion = formatVersion
+        self.meta = meta
+        self.timeLayouts = timeLayouts
+        self.subjects = subjects
+        self.grid = grid
+    }
+
     public struct Meta: Codable, Equatable {
         public var name: String
         /// "YYYY-MM-DD"，第 1 周第 1 天。
         public var semesterStart: String
         /// 默认时间表 id，必须存在于 timeLayouts。
         public var defaultTimeLayout: String
+
+        public init(name: String, semesterStart: String, defaultTimeLayout: String) {
+            self.name = name
+            self.semesterStart = semesterStart
+            self.defaultTimeLayout = defaultTimeLayout
+        }
     }
 
     public struct TimeLayout: Codable, Equatable {
         public var name: String
         /// 按 start 升序排列的时间点。
         public var entries: [TimeEntry]
+
+        public init(name: String, entries: [TimeEntry]) {
+            self.name = name
+            self.entries = entries
+        }
     }
 
     public struct TimeEntry: Codable, Equatable {
@@ -71,6 +92,13 @@ public struct Schedule: Codable, Equatable {
         public var teacher: String?
         /// 科目默认教室，可被规则的 location 覆盖。
         public var location: String?
+
+        public init(name: String, color: String, teacher: String? = nil, location: String? = nil) {
+            self.name = name
+            self.color = color
+            self.teacher = teacher
+            self.location = location
+        }
     }
 
     public struct Rule: Codable, Equatable {
@@ -83,6 +111,15 @@ public struct Schedule: Codable, Equatable {
         public var location: String?
         /// 从锚点起连续覆盖的 class 时间点数，默认 1。
         public var span: Int?
+
+        public init(weeks: String, weekParity: String? = nil, subject: String,
+                    location: String? = nil, span: Int? = nil) {
+            self.weeks = weeks
+            self.weekParity = weekParity
+            self.subject = subject
+            self.location = location
+            self.span = span
+        }
 
         /// 有效跨度：省略 span 时按 1 处理。
         public var effectiveSpan: Int { span ?? 1 }
@@ -138,6 +175,21 @@ public enum ScheduleError: Error, Equatable, LocalizedError {
     }
 }
 
+/// 编辑操作产生的错误：输入校验失败，或删除仍被引用的科目。
+public enum ScheduleEditError: Error, Equatable, LocalizedError {
+    case invalidWeeks(String)
+    case subjectInUse(id: String, count: Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidWeeks(let spec):
+            return "周次格式非法: \(spec)（应为逗号分隔的正整数或 lo-hi 区间，且 lo <= hi）"
+        case .subjectInUse(let id, let count):
+            return "科目 \(id) 仍被 \(count) 条课表规则引用，不能删除"
+        }
+    }
+}
+
 /// 先读取版本号再按 v2 解码，避免把 v1 或混合结构当作 v2 解析。
 private struct FormatVersionProbe: Decodable {
     var formatVersion: Int
@@ -153,13 +205,50 @@ public func parseSchedule(jsonc: String) throws -> Schedule {
         throw ScheduleError.unsupportedFormatVersion(version)
     }
 
-    let schedule = try JSONDecoder().decode(Schedule.self, from: data)
-    try validate(schedule)
+    let schedule = normalizeParsedSchedule(try JSONDecoder().decode(Schedule.self, from: data))
+    try validateSchedule(schedule)
     return schedule
 }
 
-/// 结构解码之外的语义校验。
-private func validate(_ schedule: Schedule) throws {
+/// 归一化可省略的默认值与等价写法，保证 parse → serialize → parse 后模型稳定：
+/// span == 1 视为 nil；interruptsSpan == true（默认）视为 nil，false 保留；
+/// 空规则格子与空星期视为不存在（与省略等价，序列化时也不会输出）。
+private func normalizeParsedSchedule(_ schedule: Schedule) -> Schedule {
+    var schedule = schedule
+
+    var layouts: [String: Schedule.TimeLayout] = [:]
+    for (layoutId, layout) in schedule.timeLayouts {
+        var entries = layout.entries
+        for index in entries.indices where entries[index].interruptsSpan == true {
+            entries[index].interruptsSpan = nil
+        }
+        layouts[layoutId] = Schedule.TimeLayout(name: layout.name, entries: entries)
+    }
+    schedule.timeLayouts = layouts
+
+    var grid: [String: [String: [Schedule.Rule]]] = [:]
+    for (dayKey, cells) in schedule.grid {
+        var normalizedCells: [String: [Schedule.Rule]] = [:]
+        for (slotId, rules) in cells {
+            var normalizedRules = rules
+            for index in normalizedRules.indices where normalizedRules[index].span == 1 {
+                normalizedRules[index].span = nil
+            }
+            if !normalizedRules.isEmpty {
+                normalizedCells[slotId] = normalizedRules
+            }
+        }
+        if !normalizedCells.isEmpty {
+            grid[dayKey] = normalizedCells
+        }
+    }
+    schedule.grid = grid
+
+    return schedule
+}
+
+/// 结构解码之外的语义校验。解析时会自动调用；编辑操作应在写回前显式调用。
+public func validateSchedule(_ schedule: Schedule) throws {
     guard schedule.timeLayouts[schedule.meta.defaultTimeLayout] != nil else {
         throw ScheduleError.missingDefaultTimeLayout(schedule.meta.defaultTimeLayout)
     }
@@ -263,4 +352,61 @@ public func parseWeeks(_ spec: String) -> [ClosedRange<Int>] {
             return nil
         }
     }
+}
+
+/// 严格解析 weeks 字符串：逗号分隔的正整数或 lo-hi 闭区间，且 lo <= hi。
+/// 任一非空片段非法时抛 `ScheduleEditError.invalidWeeks`，供编辑器校验输入使用。
+public func parseWeeksStrict(_ spec: String) throws -> [ClosedRange<Int>] {
+    guard !spec.trimmingCharacters(in: .whitespaces).isEmpty else {
+        throw ScheduleEditError.invalidWeeks(spec)
+    }
+
+    var ranges: [ClosedRange<Int>] = []
+    for part in spec.split(separator: ",", omittingEmptySubsequences: false) {
+        let bounds = part.split(separator: "-", omittingEmptySubsequences: false)
+        switch bounds.count {
+        case 1:
+            guard let n = positiveWeekNumber(String(bounds[0])) else {
+                throw ScheduleEditError.invalidWeeks(spec)
+            }
+            ranges.append(n...n)
+        case 2:
+            guard let lo = positiveWeekNumber(String(bounds[0])),
+                  let hi = positiveWeekNumber(String(bounds[1])),
+                  lo <= hi else {
+                throw ScheduleEditError.invalidWeeks(spec)
+            }
+            ranges.append(lo...hi)
+        default:
+            throw ScheduleEditError.invalidWeeks(spec)
+        }
+    }
+    return ranges
+}
+
+private func positiveWeekNumber(_ text: String) -> Int? {
+    let trimmed = text.trimmingCharacters(in: .whitespaces)
+    guard !trimmed.isEmpty,
+          trimmed.allSatisfy({ $0.isASCII && $0.isNumber }),
+          let value = Int(trimmed), value >= 1 else { return nil }
+    return value
+}
+
+/// 从 `slotId` 这个 class 锚点起，最多能连续覆盖多少个 class 时间点。
+/// 遇到 `interruptsSpan != false` 的 break 立即停止；锚点不存在或不是 class 时返回 0。
+public func maxSpan(schedule: Schedule, layoutId: String, slotId: String) -> Int {
+    guard let layout = schedule.timeLayouts[layoutId],
+          let anchorIndex = layout.entries.firstIndex(where: { $0.id == slotId }),
+          layout.entries[anchorIndex].type == .`class` else { return 0 }
+
+    var count = 0
+    for entry in layout.entries[anchorIndex...] {
+        switch entry.type {
+        case .`class`:
+            count += 1
+        case .`break`:
+            if entry.interruptsSpan != false { return count }
+        }
+    }
+    return count
 }

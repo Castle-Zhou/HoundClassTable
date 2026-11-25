@@ -10,10 +10,19 @@ struct TodayEntry: Identifiable {
     let entry: ClassEntry
 }
 
+/// 课表尚未加载时的编辑失败原因。
+enum AppModelError: LocalizedError {
+    case scheduleNotLoaded
+
+    var errorDescription: String? {
+        "课表尚未加载，无法编辑"
+    }
+}
+
 /// 应用运行状态：课表文件加载、监听、时间刷新与当前显示周次。
 @MainActor
 final class AppModel: ObservableObject {
-    /// 当前有效课表。加载失败时保留上一次成功的结果。
+    /// 当前有效课表。加载失败时保留上一次成功的结果；修改只通过编辑 API 落地。
     @Published private(set) var schedule: Schedule?
     /// 文件读取或解析错误；成功后清空。
     @Published private(set) var loadError: String?
@@ -23,8 +32,20 @@ final class AppModel: ObservableObject {
     @Published private(set) var displayWeek: Int = 1
     /// 是否让 displayWeek 自动跟随当前周次。
     @Published private(set) var followsCurrentWeek = true
+    /// 内存中有尚未写盘的修改。
+    @Published private(set) var isDirty = false
+    /// 最近一次写盘失败的原因；写盘成功后清空。
+    @Published private(set) var saveError: String?
+    /// 存在未保存修改时，磁盘文件被外部改动。
+    @Published private(set) var externalChangeDetected = false
+    /// 保存时发现磁盘文本与加载基线不一致，等待用户决定如何处理。
+    @Published private(set) var pendingSaveConflict = false
 
     let fileURL: URL
+
+    private let fileStore: ScheduleFileStore
+    /// 最近一次成功加载或保存时的文件文本，用于判断磁盘是否被外部修改。
+    private var loadedText: String?
 
     private var fileWatcher: DispatchSourceFileSystemObject?
     private var directoryWatcher: DispatchSourceFileSystemObject?
@@ -33,7 +54,9 @@ final class AppModel: ObservableObject {
     private var reloadAttempt = 0
 
     init() {
-        fileURL = resolveScheduleURL()
+        let url = resolveScheduleURL()
+        fileURL = url
+        fileStore = ScheduleFileStore(url: url)
         ensureFileExists()
         reload()
         startWatching()
@@ -43,17 +66,8 @@ final class AppModel: ObservableObject {
     // MARK: - 首次启动
 
     private func ensureFileExists() {
-        let directory = fileURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: directory,
-                                                 withIntermediateDirectories: true)
-
         guard !FileManager.default.fileExists(atPath: fileURL.path) else { return }
-
-        if let sample = Self.sampleScheduleText() {
-            try? sample.write(to: fileURL, atomically: true, encoding: .utf8)
-        } else {
-            try? Self.fallbackSchedule.write(to: fileURL, atomically: true, encoding: .utf8)
-        }
+        try? fileStore.save(text: Self.sampleScheduleText() ?? Self.fallbackSchedule)
     }
 
     private static func sampleScheduleText() -> String? {
@@ -93,12 +107,24 @@ final class AppModel: ObservableObject {
     // MARK: - 加载
 
     /// 重新读取课表文件。读取失败时短暂重试一次，仍失败则保留上一次有效课表并记录错误。
+    /// 有未保存修改时不覆盖内存，只标记外部改动。
     func reload() {
         reloadAttempt += 1
         do {
-            let text = try String(contentsOf: fileURL, encoding: .utf8)
-            let parsed = try parseSchedule(jsonc: text)
-            schedule = parsed
+            let (parsed, text) = try fileStore.load()
+            if isDirty {
+                if text == loadedText {
+                    // 自己刚保存过：磁盘与基线一致，没有待处理的外部改动。
+                    externalChangeDetected = false
+                } else {
+                    externalChangeDetected = true
+                }
+            } else {
+                schedule = parsed
+                loadedText = text
+                externalChangeDetected = false
+                saveError = nil
+            }
             loadError = nil
             reloadAttempt = 0
             restartFileWatcher()
@@ -238,6 +264,120 @@ final class AppModel: ObservableObject {
         guard let current = now?.current else { return "课表" }
         let name = subject(for: current)?.name ?? current.subject
         return current.span > 1 ? "\(name) \(blockTitle(for: current))" : name
+    }
+
+    // MARK: - 编辑
+
+    /// 覆盖某天某时间点的完整规则数组；空数组表示清空该节。成功后标记未保存并刷新当前课。
+    func setRules(dayKey: String, slotId: String, rules: [Schedule.Rule]) throws {
+        var editor = ScheduleEditor(schedule: try editableSchedule())
+        try editor.setRules(dayKey: dayKey, slotId: slotId, rules: rules)
+        schedule = editor.schedule
+        isDirty = true
+        refreshNow()
+    }
+
+    /// 新增或覆盖科目。校验失败时抛错且不落地。
+    func upsertSubject(id: String, subject: Schedule.Subject) throws {
+        var editor = ScheduleEditor(schedule: try editableSchedule())
+        try editor.upsertSubject(id: id, subject: subject)
+        schedule = editor.schedule
+        isDirty = true
+        refreshNow()
+    }
+
+    /// 删除未被引用的科目；仍被规则引用时抛 `ScheduleEditError.subjectInUse`。
+    func deleteSubject(id: String) throws {
+        var editor = ScheduleEditor(schedule: try editableSchedule())
+        try editor.deleteSubject(id: id)
+        schedule = editor.schedule
+        isDirty = true
+        refreshNow()
+    }
+
+    /// 某科目在全部格子规则中的引用条数。
+    func referenceCount(forSubject id: String) -> Int {
+        guard let schedule else { return 0 }
+        return ScheduleEditor(schedule: schedule).referenceCount(forSubject: id)
+    }
+
+    /// 从该节起最多能连续覆盖多少个 class 时间点，用于连堂 Stepper 的上限。
+    func maxSpan(slotId: String) -> Int {
+        guard let schedule else { return 0 }
+        return HoundCore.maxSpan(schedule: schedule,
+                                 layoutId: schedule.meta.defaultTimeLayout,
+                                 slotId: slotId)
+    }
+
+    private func editableSchedule() throws -> Schedule {
+        guard let schedule else { throw AppModelError.scheduleNotLoaded }
+        return schedule
+    }
+
+    // MARK: - 保存
+
+    /// 序列化并写盘；磁盘文本与加载基线不一致时转为待确认冲突，不写盘。
+    func save() {
+        guard let schedule else { return }
+        let text = serializeSchedule(schedule)
+        do {
+            guard try fileStore.readCurrentText() == loadedText else {
+                pendingSaveConflict = true
+                return
+            }
+        } catch {
+            saveError = "无法读取课表文件：\(error.localizedDescription)"
+            return
+        }
+        write(text)
+    }
+
+    /// 忽略冲突检查直接写盘，丢弃磁盘上的外部改动。
+    func forceSave() {
+        guard let schedule else { return }
+        write(serializeSchedule(schedule))
+    }
+
+    func cancelSaveConflict() {
+        pendingSaveConflict = false
+    }
+
+    private func write(_ text: String) {
+        do {
+            try fileStore.save(text: text)
+            loadedText = text
+            isDirty = false
+            externalChangeDetected = false
+            pendingSaveConflict = false
+            saveError = nil
+            refreshNow()
+        } catch {
+            saveError = "保存失败：\(error.localizedDescription)"
+        }
+    }
+
+    /// 丢弃内存修改，强制按磁盘内容重新加载；失败时保留现有状态并记录错误。
+    func reloadDiscardingChanges() {
+        do {
+            let (parsed, text) = try fileStore.load()
+            schedule = parsed
+            loadedText = text
+            isDirty = false
+            saveError = nil
+            externalChangeDetected = false
+            pendingSaveConflict = false
+            loadError = nil
+            reloadAttempt = 0
+            restartFileWatcher()
+            refreshNow()
+        } catch {
+            loadError = "无法加载课表：\(error.localizedDescription)"
+        }
+    }
+
+    /// 保留内存修改，只清掉外部改动提示。
+    func dismissExternalChange() {
+        externalChangeDetected = false
     }
 
     // MARK: - 文件监听
