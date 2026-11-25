@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 
 namespace hound {
 
@@ -57,6 +58,47 @@ bool parseRule(const QJsonObject &obj, Rule &out, QString *error)
     return true;
 }
 
+bool parseLayout(const QString &id, const QJsonObject &obj, TimeLayout &out, QString *error)
+{
+    out.name = obj.value(QStringLiteral("name")).toString();
+
+    QSet<QString> seenIds;
+    QTime previousStart;
+    const QJsonArray entries = obj.value(QStringLiteral("entries")).toArray();
+    out.entries.reserve(entries.size());
+    for (const QJsonValue &value : entries) {
+        const QJsonObject entryObj = value.toObject();
+        TimeEntry entry;
+        entry.id = entryObj.value(QStringLiteral("id")).toString();
+        if (entry.id.isEmpty())
+            return fail(error, QStringLiteral("time entry missing id in layout %1").arg(id));
+        if (seenIds.contains(entry.id))
+            return fail(error, QStringLiteral("duplicate time entry id %1 in layout %2")
+                                 .arg(entry.id, id));
+        seenIds.insert(entry.id);
+
+        entry.name = entryObj.value(QStringLiteral("name")).toString();
+        entry.type = entryObj.value(QStringLiteral("type")).toString();
+        if (entry.type != QLatin1String("class") && entry.type != QLatin1String("break"))
+            return fail(error, QStringLiteral("invalid entry type %1 in layout %2")
+                                 .arg(entry.type, id));
+
+        if (!parseTime(entryObj.value(QStringLiteral("start")), entry.start, error)
+            || !parseTime(entryObj.value(QStringLiteral("end")), entry.end, error))
+            return false;
+        if (entry.start >= entry.end)
+            return fail(error, QStringLiteral("time entry %1 start must be before end in layout %2")
+                                 .arg(entry.id, id));
+        if (previousStart.isValid() && entry.start < previousStart)
+            return fail(error, QStringLiteral("time entries must be sorted by start in layout %1")
+                                 .arg(id));
+        previousStart = entry.start;
+
+        out.entries.append(entry);
+    }
+    return true;
+}
+
 bool matchesRule(const Rule &rule, int week)
 {
     if (rule.parity == WeekParity::Odd && week % 2 == 0)
@@ -71,14 +113,15 @@ bool matchesRule(const Rule &rule, int week)
 }
 
 // 解析某格子在给定周次下的命中规则（取第一条命中），无命中返回 nullopt。
-std::optional<ClassInfo> resolveCell(const Schedule &schedule, const QVector<Rule> &cell,
-                                     int week, int slotNumber)
+std::optional<ClassInfo> resolveCell(const Schedule &schedule, const TimeEntry &entry,
+                                     const QVector<Rule> &cell, int week)
 {
     for (const Rule &rule : cell) {
         if (!matchesRule(rule, week))
             continue;
         ClassInfo info;
-        info.slot = slotNumber;
+        info.slot = entry.id;
+        info.slotName = entry.name;
         info.subject = rule.subjectId;
         if (!rule.location.isNull()) {
             info.location = rule.location; // 规则 location 优先
@@ -135,8 +178,10 @@ bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error)
 
     const QJsonObject root = doc.object();
 
+    out = Schedule{};
+
     const int version = root.value(QStringLiteral("formatVersion")).toInt(-1);
-    if (version != 1)
+    if (version != 2)
         return fail(error, QStringLiteral("unsupported formatVersion: %1").arg(version));
     out.formatVersion = version;
 
@@ -146,20 +191,19 @@ bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error)
                                           QStringLiteral("yyyy-MM-dd"));
     if (!out.semesterStart.isValid())
         return fail(error, QStringLiteral("invalid meta.semesterStart"));
+    out.defaultTimeLayout = meta.value(QStringLiteral("defaultTimeLayout")).toString();
 
-    out.timeSlots.clear();
-    const QJsonArray slotArray = root.value(QStringLiteral("timeSlots")).toArray();
-    for (const QJsonValue &v : slotArray) {
-        const QJsonObject obj = v.toObject();
-        TimeSlot slot;
-        slot.name = obj.value(QStringLiteral("name")).toString();
-        if (!parseTime(obj.value(QStringLiteral("start")), slot.start, error)
-            || !parseTime(obj.value(QStringLiteral("end")), slot.end, error))
+    out.timeLayouts.clear();
+    const QJsonObject layouts = root.value(QStringLiteral("timeLayouts")).toObject();
+    for (auto it = layouts.begin(); it != layouts.end(); ++it) {
+        TimeLayout layout;
+        if (!parseLayout(it.key(), it.value().toObject(), layout, error))
             return false;
-        if (slot.start >= slot.end)
-            return fail(error, QStringLiteral("timeSlot start must be before end"));
-        out.timeSlots.append(slot);
+        out.timeLayouts.insert(it.key(), layout);
     }
+    if (!out.timeLayouts.contains(out.defaultTimeLayout))
+        return fail(error, QStringLiteral("meta.defaultTimeLayout not found: %1")
+                             .arg(out.defaultTimeLayout));
 
     out.subjects.clear();
     const QJsonObject subjects = root.value(QStringLiteral("subjects")).toObject();
@@ -177,12 +221,11 @@ bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error)
     out.grid.clear();
     const QJsonObject grid = root.value(QStringLiteral("grid")).toObject();
     for (auto dayIt = grid.begin(); dayIt != grid.end(); ++dayIt) {
-        QVector<QVector<Rule>> cells;
-        const QJsonArray cellArray = dayIt.value().toArray();
-        cells.reserve(cellArray.size());
-        for (const QJsonValue &cellValue : cellArray) {
+        QHash<QString, QVector<Rule>> cells;
+        const QJsonObject dayObj = dayIt.value().toObject();
+        for (auto cellIt = dayObj.begin(); cellIt != dayObj.end(); ++cellIt) {
             QVector<Rule> rules;
-            const QJsonArray ruleArray = cellValue.toArray();
+            const QJsonArray ruleArray = cellIt.value().toArray();
             rules.reserve(ruleArray.size());
             for (const QJsonValue &ruleValue : ruleArray) {
                 Rule rule;
@@ -192,7 +235,7 @@ bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error)
                     return fail(error, QStringLiteral("unknown subject: %1").arg(rule.subjectId));
                 rules.append(rule);
             }
-            cells.append(rules);
+            cells.insert(cellIt.key(), rules);
         }
         out.grid.insert(dayIt.key(), cells);
     }
@@ -208,41 +251,51 @@ int weekNumber(const QDateTime &at, const QDate &semesterStart)
     return static_cast<int>(days / 7) + 1;
 }
 
-CurrentAndNext currentAndNext(const Schedule &schedule, const QDateTime &at)
+CurrentAndNext currentAndNext(const Schedule &schedule, const QDateTime &at,
+                              const QString &layoutId)
 {
     CurrentAndNext result;
     result.week = weekNumber(at, schedule.semesterStart);
 
-    const QVector<QVector<Rule>> cells = schedule.grid.value(dayKey(at.date()));
+    const QString activeLayoutId = layoutId.isEmpty() ? schedule.defaultTimeLayout : layoutId;
+    const auto layoutIt = schedule.timeLayouts.constFind(activeLayoutId);
+    if (layoutIt == schedule.timeLayouts.constEnd())
+        return result;
+
+    const TimeLayout &layout = *layoutIt;
+    const QHash<QString, QVector<Rule>> dayGrid = schedule.grid.value(dayKey(at.date()));
     const QTime t = at.time();
 
-    const int slotCount = schedule.timeSlots.size();
-    int currentSlotIndex = -1;
-    for (int i = 0; i < slotCount; ++i) {
-        const TimeSlot &slot = schedule.timeSlots[i];
-        if (slot.start <= t && t < slot.end) { // 起点闭、终点开
-            currentSlotIndex = i;
-            break;
-        }
-    }
-
-    auto cellAt = [&cells](int i) -> const QVector<Rule> * {
-        return i < cells.size() ? &cells[i] : nullptr;
+    auto cellFor = [&dayGrid](const QString &entryId) -> const QVector<Rule> * {
+        const auto it = dayGrid.constFind(entryId);
+        return it == dayGrid.constEnd() ? nullptr : &*it;
     };
 
-    if (currentSlotIndex >= 0) {
-        if (const QVector<Rule> *cell = cellAt(currentSlotIndex))
-            result.current = resolveCell(schedule, *cell, result.week, currentSlotIndex + 1);
+    // 当前时段：按 entries 顺序取第一个 start <= t < end 的项。
+    for (const TimeEntry &entry : layout.entries) {
+        if (!(entry.start <= t && t < entry.end))
+            continue;
+        if (entry.type == QLatin1String("break")) {
+            BreakInfo info;
+            info.id = entry.id;
+            info.name = entry.name;
+            info.start = entry.start;
+            info.end = entry.end;
+            result.currentBreak = info;
+        } else if (const QVector<Rule> *cell = cellFor(entry.id)) {
+            result.current = resolveCell(schedule, entry, *cell, result.week);
+        }
+        break;
     }
 
-    // 下一课：仅看今天 start 晚于当前时刻的节次，不跨天。
-    for (int i = 0; i < slotCount; ++i) {
-        if (schedule.timeSlots[i].start <= t)
+    // 下一课：仅看今天 start 晚于当前时刻的 class entry，不跨天。
+    for (const TimeEntry &entry : layout.entries) {
+        if (entry.type != QLatin1String("class") || entry.start <= t)
             continue;
-        const QVector<Rule> *cell = cellAt(i);
+        const QVector<Rule> *cell = cellFor(entry.id);
         if (!cell)
             continue;
-        if (auto info = resolveCell(schedule, *cell, result.week, i + 1)) {
+        if (auto info = resolveCell(schedule, entry, *cell, result.week)) {
             result.next = info;
             break;
         }

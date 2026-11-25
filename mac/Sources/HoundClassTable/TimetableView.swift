@@ -94,6 +94,13 @@ struct TimetableView: View {
                     .font(.callout.bold())
                 Text(entryDescription(current, includeTime: true))
                     .font(.callout)
+            } else if let currentBreak = model.now?.currentBreak {
+                Image(systemName: "cup.and.saucer")
+                    .foregroundStyle(.secondary)
+                Text(currentBreak.displayTitle)
+                    .font(.callout.bold())
+                Text("\(currentBreak.name) · \(currentBreak.start)–\(currentBreak.end)")
+                    .font(.callout)
             } else if let next = model.now?.next {
                 Image(systemName: "arrow.right.circle")
                     .foregroundStyle(.secondary)
@@ -117,15 +124,20 @@ struct TimetableView: View {
 
     // MARK: - 网格
 
+    /// 当前时间表中参与 grid 的节次（break 不显示为行）。
+    private var classEntries: [Schedule.TimeEntry] {
+        model.timeLayout?.entries.filter { $0.type == .`class` } ?? []
+    }
+
     private var grid: some View {
         GeometryReader { geometry in
             ScrollView([.horizontal, .vertical]) {
                 LazyVGrid(columns: columns, spacing: 1) {
                     weekdayHeader
-                    ForEach(Array((model.schedule?.timeSlots ?? []).enumerated()), id: \.offset) { index, slot in
-                        timeCell(slot)
+                    ForEach(classEntries, id: \.id) { timeEntry in
+                        timeCell(timeEntry)
                         ForEach(Self.dayKeys, id: \.self) { dayKey in
-                            classCell(dayKey: dayKey, slotIndex: index)
+                            classCell(dayKey: dayKey, slotId: timeEntry.id)
                         }
                     }
                 }
@@ -164,11 +176,11 @@ struct TimetableView: View {
         }
     }
 
-    private func timeCell(_ slot: Schedule.TimeSlot) -> some View {
+    private func timeCell(_ entry: Schedule.TimeEntry) -> some View {
         VStack(spacing: 2) {
-            Text(slot.name)
+            Text(entry.name)
                 .font(.caption.bold())
-            Text("\(slot.start)–\(slot.end)")
+            Text("\(entry.start)–\(entry.end)")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -178,11 +190,11 @@ struct TimetableView: View {
     }
 
     @ViewBuilder
-    private func classCell(dayKey: String, slotIndex: Int) -> some View {
-        let entry = model.entry(dayKey: dayKey, slotIndex: slotIndex, week: model.displayWeek)
+    private func classCell(dayKey: String, slotId: String) -> some View {
+        let entry = model.entry(dayKey: dayKey, slotId: slotId, week: model.displayWeek)
         let isCurrent = model.followsCurrentWeek
             && dayKey == todayKey
-            && model.now?.current?.slot == slotIndex + 1
+            && model.now?.current?.slot == slotId
             && model.now?.week == model.displayWeek
 
         if let entry {
@@ -233,8 +245,8 @@ struct TimetableView: View {
     private func entryDescription(_ entry: ClassEntry, includeTime: Bool) -> String {
         let name = model.subject(for: entry)?.name ?? entry.subject
         var parts: [String] = []
-        if includeTime, let slot = model.timeSlot(for: entry) {
-            parts.append("\(slot.start)–\(slot.end)")
+        if includeTime, let timeEntry = model.timeEntry(for: entry) {
+            parts.append("\(timeEntry.start)–\(timeEntry.end)")
         }
         parts.append(name)
         if let location = entry.location, !location.isEmpty {

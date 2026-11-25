@@ -9,7 +9,12 @@
 #include <QString>
 #include <QTextStream>
 
+#include <initializer_list>
+
 namespace {
+
+// expected.json 的 case 数量，防止语料被删漏时测试静默通过。
+constexpr int kExpectedCaseCount = 26;
 
 QTextStream &out()
 {
@@ -17,18 +22,40 @@ QTextStream &out()
     return ts;
 }
 
+QString quotedOrNull(const QString &value)
+{
+    return value.isNull() ? QStringLiteral("null") : QStringLiteral("\"%1\"").arg(value);
+}
+
 QString classInfoToString(const std::optional<hound::ClassInfo> &info)
 {
     if (!info)
         return QStringLiteral("null");
-    return QStringLiteral("{ slot: %1, subject: %2, location: %3 }")
-        .arg(info->slot)
-        .arg(info->subject)
-        .arg(info->location.isNull() ? QStringLiteral("null")
-                                     : QStringLiteral("\"%1\"").arg(info->location));
+    return QStringLiteral("{ slot: \"%1\", slotName: \"%2\", subject: %3, location: %4 }")
+        .arg(info->slot, info->slotName, info->subject, quotedOrNull(info->location));
 }
 
-// 比对 actual 与期望的 JSON 值（null 或 { slot, subject, location }）。
+QString breakInfoToString(const std::optional<hound::BreakInfo> &info)
+{
+    if (!info)
+        return QStringLiteral("null");
+    return QStringLiteral("{ id: \"%1\", name: \"%2\", start: \"%3\", end: \"%4\" }")
+        .arg(info->id, info->name, info->start.toString(QStringLiteral("HH:mm")),
+             info->end.toString(QStringLiteral("HH:mm")));
+}
+
+bool hasFields(const QJsonObject &obj, std::initializer_list<const char *> keys, QString &detail)
+{
+    for (const char *key : keys) {
+        if (!obj.contains(QLatin1String(key))) {
+            detail = QStringLiteral("expected object missing field: %1").arg(QLatin1String(key));
+            return false;
+        }
+    }
+    return true;
+}
+
+// 比对 actual 与期望的 JSON 值（null 或 { slot, slotName, subject, location }）。
 bool checkClassInfo(const std::optional<hound::ClassInfo> &actual, const QJsonValue &expected,
                     QString &detail)
 {
@@ -39,20 +66,34 @@ bool checkClassInfo(const std::optional<hound::ClassInfo> &actual, const QJsonVa
         }
         return true;
     }
+    if (!expected.isObject()) {
+        detail = QStringLiteral("expected value is neither null nor object");
+        return false;
+    }
     if (!actual) {
         detail = QStringLiteral("expected object, got null");
         return false;
     }
     const QJsonObject obj = expected.toObject();
-    if (actual->slot != obj.value(QStringLiteral("slot")).toInt()) {
-        detail = QStringLiteral("slot mismatch: expected %1, got %2")
-                     .arg(obj.value(QStringLiteral("slot")).toInt())
-                     .arg(actual->slot);
+    if (!hasFields(obj, { "slot", "slotName", "subject", "location" }, detail))
+        return false;
+
+    const QString slot = obj.value(QStringLiteral("slot")).toString();
+    if (actual->slot != slot) {
+        detail = QStringLiteral("slot mismatch: expected \"%1\", got \"%2\"")
+                     .arg(slot, actual->slot);
         return false;
     }
-    if (actual->subject != obj.value(QStringLiteral("subject")).toString()) {
-        detail = QStringLiteral("subject mismatch: expected %1, got %2")
-                     .arg(obj.value(QStringLiteral("subject")).toString(), actual->subject);
+    const QString slotName = obj.value(QStringLiteral("slotName")).toString();
+    if (actual->slotName != slotName) {
+        detail = QStringLiteral("slotName mismatch: expected \"%1\", got \"%2\"")
+                     .arg(slotName, actual->slotName);
+        return false;
+    }
+    const QString subject = obj.value(QStringLiteral("subject")).toString();
+    if (actual->subject != subject) {
+        detail = QStringLiteral("subject mismatch: expected \"%1\", got \"%2\"")
+                     .arg(subject, actual->subject);
         return false;
     }
     const QJsonValue loc = obj.value(QStringLiteral("location"));
@@ -60,10 +101,57 @@ bool checkClassInfo(const std::optional<hound::ClassInfo> &actual, const QJsonVa
         || (!loc.isNull() && loc.toString() != actual->location)) {
         detail = QStringLiteral("location mismatch: expected %1, got %2")
                      .arg(loc.isNull() ? QStringLiteral("null")
-                                       : QStringLiteral("\"%1\"").arg(loc.toString()))
-                     .arg(actual->location.isNull()
-                              ? QStringLiteral("null")
-                              : QStringLiteral("\"%1\"").arg(actual->location));
+                                       : QStringLiteral("\"%1\"").arg(loc.toString()),
+                          quotedOrNull(actual->location));
+        return false;
+    }
+    return true;
+}
+
+// 比对 currentBreak（null 或 { id, name, start, end }，时间为 "HH:mm"）。
+bool checkBreakInfo(const std::optional<hound::BreakInfo> &actual, const QJsonValue &expected,
+                    QString &detail)
+{
+    if (expected.isNull()) {
+        if (actual) {
+            detail = QStringLiteral("expected null, got %1").arg(breakInfoToString(actual));
+            return false;
+        }
+        return true;
+    }
+    if (!expected.isObject()) {
+        detail = QStringLiteral("expected value is neither null nor object");
+        return false;
+    }
+    if (!actual) {
+        detail = QStringLiteral("expected object, got null");
+        return false;
+    }
+    const QJsonObject obj = expected.toObject();
+    if (!hasFields(obj, { "id", "name", "start", "end" }, detail))
+        return false;
+
+    const QString id = obj.value(QStringLiteral("id")).toString();
+    if (actual->id != id) {
+        detail = QStringLiteral("id mismatch: expected \"%1\", got \"%2\"").arg(id, actual->id);
+        return false;
+    }
+    const QString name = obj.value(QStringLiteral("name")).toString();
+    if (actual->name != name) {
+        detail = QStringLiteral("name mismatch: expected \"%1\", got \"%2\"")
+                     .arg(name, actual->name);
+        return false;
+    }
+    const QString start = obj.value(QStringLiteral("start")).toString();
+    if (actual->start.toString(QStringLiteral("HH:mm")) != start) {
+        detail = QStringLiteral("start mismatch: expected \"%1\", got \"%2\"")
+                     .arg(start, actual->start.toString(QStringLiteral("HH:mm")));
+        return false;
+    }
+    const QString end = obj.value(QStringLiteral("end")).toString();
+    if (actual->end.toString(QStringLiteral("HH:mm")) != end) {
+        detail = QStringLiteral("end mismatch: expected \"%1\", got \"%2\"")
+                     .arg(end, actual->end.toString(QStringLiteral("HH:mm")));
         return false;
     }
     return true;
@@ -82,6 +170,11 @@ int main()
     }
     const QJsonDocument expectedDoc = QJsonDocument::fromJson(expectedFile.readAll());
     const QJsonArray cases = expectedDoc.object().value(QStringLiteral("cases")).toArray();
+    if (cases.size() != kExpectedCaseCount) {
+        out() << "FATAL: expected " << kExpectedCaseCount << " cases, got " << cases.size()
+              << '\n';
+        return 1;
+    }
 
     int passed = 0;
     int failed = 0;
@@ -90,15 +183,24 @@ int main()
         const QJsonObject testCase = cases.at(i).toObject();
         const QString fileName = testCase.value(QStringLiteral("file")).toString();
         const QString atString = testCase.value(QStringLiteral("at")).toString();
+        const QString layoutId = testCase.value(QStringLiteral("layout")).toString();
         const QString comment = testCase.value(QStringLiteral("comment")).toString();
         const QJsonObject expect = testCase.value(QStringLiteral("expect")).toObject();
 
-        const QString label = QStringLiteral("case %1 (%2 %3)")
-                                  .arg(i + 1)
-                                  .arg(fileName, atString);
+        QString label = QStringLiteral("case %1 (%2 %3").arg(i + 1).arg(fileName, atString);
+        if (!layoutId.isEmpty())
+            label += QStringLiteral(" layout=%1").arg(layoutId);
+        label += QStringLiteral(")");
 
         QString failure;
         do {
+            if (!expect.contains(QStringLiteral("current"))
+                || !expect.contains(QStringLiteral("currentBreak"))
+                || !expect.contains(QStringLiteral("next"))) {
+                failure = QStringLiteral("expect must contain current, currentBreak and next");
+                break;
+            }
+
             QFile scheduleFile(fixturesDir + QLatin1Char('/') + fileName);
             if (!scheduleFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
                 failure = QStringLiteral("cannot open fixture: %1").arg(scheduleFile.errorString());
@@ -116,7 +218,8 @@ int main()
                 break;
             }
 
-            const hound::CurrentAndNext result = hound::currentAndNext(schedule, at);
+            const hound::CurrentAndNext result =
+                hound::currentAndNext(schedule, at, layoutId);
 
             const int expectedWeek = expect.value(QStringLiteral("week")).toInt();
             if (result.week != expectedWeek) {
@@ -127,6 +230,11 @@ int main()
             }
             if (!checkClassInfo(result.current, expect.value(QStringLiteral("current")), failure)) {
                 failure = QStringLiteral("current: ") + failure;
+                break;
+            }
+            if (!checkBreakInfo(result.currentBreak, expect.value(QStringLiteral("currentBreak")),
+                                failure)) {
+                failure = QStringLiteral("currentBreak: ") + failure;
                 break;
             }
             if (!checkClassInfo(result.next, expect.value(QStringLiteral("next")), failure)) {

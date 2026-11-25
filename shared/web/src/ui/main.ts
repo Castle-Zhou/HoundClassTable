@@ -26,7 +26,8 @@ function render(schedule: Schedule, now: Date): void {
   if (!app) return;
   app.textContent = "";
 
-  const { week, current } = currentAndNext(schedule, now);
+  const layout = schedule.timeLayouts[schedule.meta.defaultTimeLayout];
+  const { week, current, currentBreak } = currentAndNext(schedule, now);
   const todayKey = DAY_KEYS[now.getDay()];
 
   const header = el("header", "header");
@@ -34,6 +35,7 @@ function render(schedule: Schedule, now: Date): void {
     el("h1", "title", schedule.meta.name),
     el("span", "week-badge", `第 ${week} 周`),
   );
+  if (currentBreak) header.append(el("span", "break-badge", `${currentBreak.name}中`));
   app.append(header);
 
   const grid = el("div", "grid");
@@ -47,14 +49,16 @@ function render(schedule: Schedule, now: Date): void {
     grid.append(h);
   }
 
-  schedule.timeSlots.forEach((slot, slotIdx) => {
+  for (const entry of layout.entries) {
+    if (entry.type !== "class") continue;
+
     const head = el("div", "cell slot-head");
-    head.append(el("div", "slot-name", slot.name), el("div", "slot-time", `${slot.start}–${slot.end}`));
+    head.append(el("div", "slot-name", entry.name), el("div", "slot-time", `${entry.start}–${entry.end}`));
     grid.append(head);
 
     for (const day of [...DAY_KEYS.slice(1), "sun"] as DayKey[]) {
       const cell = el("div", "cell class-cell");
-      const rules = schedule.grid[day]?.[slotIdx] ?? [];
+      const rules = schedule.grid[day]?.[entry.id] ?? [];
       const hit = rules.find((r) => ruleMatches(r, week));
       if (hit) {
         const subject = schedule.subjects[hit.subject];
@@ -64,13 +68,13 @@ function render(schedule: Schedule, now: Date): void {
         cell.append(el("div", "subject-name", subject.name));
         if (location) cell.append(el("div", "meta-line", location));
         if (subject.teacher) cell.append(el("div", "meta-line", subject.teacher));
-        if (current && day === todayKey && current.slot === slotIdx + 1) {
+        if (current && day === todayKey && current.slot === entry.id) {
           cell.classList.add("current");
         }
       }
       grid.append(cell);
     }
-  });
+  }
 
   app.append(grid);
 }

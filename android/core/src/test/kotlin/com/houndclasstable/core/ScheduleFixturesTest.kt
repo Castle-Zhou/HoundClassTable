@@ -16,15 +16,25 @@ class ScheduleFixturesTest {
 
     @Serializable
     private data class ExpectedEntry(
-        val slot: Int,
+        val slot: String,
+        val slotName: String,
         val subject: String,
         val location: String? = null,
+    )
+
+    @Serializable
+    private data class ExpectedBreak(
+        val id: String,
+        val name: String,
+        val start: String,
+        val end: String,
     )
 
     @Serializable
     private data class Expect(
         val week: Int,
         val current: ExpectedEntry? = null,
+        val currentBreak: ExpectedBreak? = null,
         val next: ExpectedEntry? = null,
     )
 
@@ -32,6 +42,7 @@ class ScheduleFixturesTest {
     private data class Case(
         val file: String,
         val at: String,
+        val layout: String? = null,
         val comment: String? = null,
         val expect: Expect,
     )
@@ -59,21 +70,35 @@ class ScheduleFixturesTest {
         }
 
     private fun ClassEntry?.toExpected(): ExpectedEntry? =
-        this?.let { ExpectedEntry(it.slot, it.subject, it.location) }
+        this?.let { ExpectedEntry(it.slot, it.slotName, it.subject, it.location) }
+
+    private fun BreakEntry?.toExpected(): ExpectedBreak? =
+        this?.let { ExpectedBreak(it.id, it.name, it.start, it.end) }
 
     @TestFactory
     fun fixtureCases(): List<DynamicTest> {
         val cases = Json.decodeFromString<Cases>(
             File(fixturesDir, "expected.json").readText()
         ).cases
+        assertEquals(26, cases.size, "fixture case 数量")
         return cases.map { case ->
             val label = "${case.file} @ ${case.at}" +
+                (case.layout?.let { " [$it]" } ?: "") +
                 (case.comment?.let { " — $it" } ?: "")
             DynamicTest.dynamicTest(label) {
                 val schedule = loadSchedule(case.file)
-                val result = currentAndNext(schedule, OffsetDateTime.parse(case.at))
+                val result = currentAndNext(
+                    schedule,
+                    OffsetDateTime.parse(case.at),
+                    case.layout,
+                )
                 assertEquals(case.expect.week, result.week, "week")
                 assertEquals(case.expect.current, result.current.toExpected(), "current")
+                assertEquals(
+                    case.expect.currentBreak,
+                    result.currentBreak.toExpected(),
+                    "currentBreak",
+                )
                 assertEquals(case.expect.next, result.next.toExpected(), "next")
             }
         }

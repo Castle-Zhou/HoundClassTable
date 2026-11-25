@@ -55,6 +55,14 @@ body {
   padding: 0.15rem 0.7rem;
 }
 
+.break-badge {
+  font-size: 0.9rem;
+  color: #fff;
+  background: var(--muted);
+  border-radius: 999px;
+  padding: 0.15rem 0.7rem;
+}
+
 .grid {
   display: grid;
   gap: 4px;

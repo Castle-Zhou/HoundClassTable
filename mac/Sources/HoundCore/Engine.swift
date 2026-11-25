@@ -73,15 +73,18 @@ public struct ScheduleInstant: Equatable {
 
 /// 一节命中规则的课。
 public struct ClassEntry: Codable, Equatable {
-    /// 节次，从 1 开始。
-    public var slot: Int
+    /// 时间点 id（grid 的 key）。
+    public var slot: String
+    /// 当前生效时间表中该 entry 的显示名。
+    public var slotName: String
     /// 科目 id（subjects 字典的 key）。
     public var subject: String
     /// 解析后的教室：规则 location 优先，其次科目默认，否则 null。
     public var location: String?
 
-    public init(slot: Int, subject: String, location: String?) {
+    public init(slot: String, slotName: String, subject: String, location: String?) {
         self.slot = slot
+        self.slotName = slotName
         self.subject = subject
         self.location = location
     }
@@ -89,8 +92,32 @@ public struct ClassEntry: Codable, Equatable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(slot, forKey: .slot)
+        try c.encode(slotName, forKey: .slotName)
         try c.encode(subject, forKey: .subject)
         try c.encode(location, forKey: .location) // 显式输出 null，不缺省
+    }
+}
+
+/// 当前所在的休息时段（午餐、课间操等）。
+public struct BreakEntry: Codable, Equatable {
+    public var id: String
+    public var name: String
+    public var start: String
+    public var end: String
+
+    public init(id: String, name: String, start: String, end: String) {
+        self.id = id
+        self.name = name
+        self.start = start
+        self.end = end
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(start, forKey: .start)
+        try c.encode(end, forKey: .end)
     }
 }
 
@@ -98,11 +125,13 @@ public struct ClassEntry: Codable, Equatable {
 public struct NowResult: Codable, Equatable {
     public var week: Int
     public var current: ClassEntry?
+    public var currentBreak: BreakEntry?
     public var next: ClassEntry?
 
-    public init(week: Int, current: ClassEntry?, next: ClassEntry?) {
+    public init(week: Int, current: ClassEntry?, currentBreak: BreakEntry?, next: ClassEntry?) {
         self.week = week
         self.current = current
+        self.currentBreak = currentBreak
         self.next = next
     }
 
@@ -110,6 +139,7 @@ public struct NowResult: Codable, Equatable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(week, forKey: .week)
         try c.encode(current, forKey: .current) // 显式输出 null，不缺省
+        try c.encode(currentBreak, forKey: .currentBreak)
         try c.encode(next, forKey: .next)
     }
 }
@@ -134,8 +164,11 @@ public func weekNumber(at instant: ScheduleInstant, semesterStart: String) -> In
 
 /// 解析 "HH:MM" 为自午夜起的分钟数；格式非法时返回 nil。
 public func minutesOfDay(_ hhmm: String) -> Int? {
-    let parts = hhmm.split(separator: ":")
-    guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]) else { return nil }
+    let parts = hhmm.split(separator: ":", omittingEmptySubsequences: false)
+    guard parts.count == 2,
+          parts[0].count == 2, parts[1].count == 2,
+          let h = Int(parts[0]), let m = Int(parts[1]),
+          (0 ... 23).contains(h), (0 ... 59).contains(m) else { return nil }
     return h * 60 + m
 }
 
@@ -148,48 +181,74 @@ public func parityMatches(_ parity: String?, week: Int) -> Bool {
     }
 }
 
-/// 取某星期某节次在第 `week` 周命中的课。
+/// 取某星期某时间点在第 `week` 周命中的课。
 /// 格子内规则按序取第一条命中；subject 不在字典中按无命中处理。
-public func classEntry(schedule: Schedule, dayKey: String, slotIndex: Int, week: Int) -> ClassEntry? {
-    let cells = schedule.grid[dayKey] ?? []
-    guard slotIndex < cells.count else { return nil }
-    for rule in cells[slotIndex] {
+/// `slotName` 取自 `layoutId` 指定的时间表，缺省为 `meta.defaultTimeLayout`。
+public func classEntry(schedule: Schedule, dayKey: String, slotId: String, week: Int,
+                       layoutId: String? = nil) -> ClassEntry? {
+    let selectedLayoutId = layoutId ?? schedule.meta.defaultTimeLayout
+    guard let layout = schedule.timeLayouts[selectedLayoutId],
+          let timeEntry = layout.entries.first(where: { $0.id == slotId && $0.type == .`class` })
+    else { return nil }
+    return matchClassEntry(schedule: schedule, dayKey: dayKey, slotId: slotId,
+                           slotName: timeEntry.name, week: week)
+}
+
+/// 按 `grid[dayKey][slotId]` 的规则匹配，不关心时间点显示名。
+private func matchClassEntry(schedule: Schedule, dayKey: String, slotId: String,
+                             slotName: String, week: Int) -> ClassEntry? {
+    for rule in schedule.grid[dayKey]?[slotId] ?? [] {
         guard parseWeeks(rule.weeks).contains(where: { $0.contains(week) }),
               parityMatches(rule.weekParity, week: week),
               let subject = schedule.subjects[rule.subject] else { continue }
-        return ClassEntry(slot: slotIndex + 1, subject: rule.subject,
+        return ClassEntry(slot: slotId, slotName: slotName, subject: rule.subject,
                           location: rule.location ?? subject.location)
     }
     return nil
 }
 
-/// 按 docs/format.md 的判定语义求值某时刻的周次、当前课、下一课：
+/// 按 docs/format.md 的判定语义求值某时刻的周次、当前课、当前休息时段与下一课：
 /// 起点闭终点开、规则按序取第一条命中、下一课不跨天、location 覆盖链。
-public func currentAndNext(schedule: Schedule, at instant: ScheduleInstant) -> NowResult {
+/// `layoutId` 缺省时使用 `meta.defaultTimeLayout`。
+public func currentAndNext(schedule: Schedule, at instant: ScheduleInstant,
+                           layoutId: String? = nil) -> NowResult {
     let week = weekNumber(at: instant, semesterStart: schedule.meta.semesterStart)
     let t = instant.minuteOfDay
+    let selectedLayoutId = layoutId ?? schedule.meta.defaultTimeLayout
 
-    // 当前节次：start <= t < end（起点闭、终点开）
-    var current: ClassEntry?
-    for (i, slot) in schedule.timeSlots.enumerated() {
-        guard let start = minutesOfDay(slot.start), let end = minutesOfDay(slot.end) else { continue }
-        if start <= t, t < end {
-            current = classEntry(schedule: schedule, dayKey: instant.weekdayKey,
-                                 slotIndex: i, week: week)
-            break
-        }
+    guard let layout = schedule.timeLayouts[selectedLayoutId] else {
+        return NowResult(week: week, current: nil, currentBreak: nil, next: nil)
     }
 
-    // 下一课：今天当前时刻之后（start > t 自动排除当前节次）第一个有命中规则的格子，不跨天
+    // 当前时段：按 entries 顺序取第一个 start <= t < end 的项（起点闭、终点开）
+    var current: ClassEntry?
+    var currentBreak: BreakEntry?
+    for entry in layout.entries {
+        guard let start = minutesOfDay(entry.start), let end = minutesOfDay(entry.end),
+              start <= t, t < end else { continue }
+        switch entry.type {
+        case .`break`:
+            currentBreak = BreakEntry(id: entry.id, name: entry.name,
+                                      start: entry.start, end: entry.end)
+        case .`class`:
+            current = matchClassEntry(schedule: schedule, dayKey: instant.weekdayKey,
+                                      slotId: entry.id, slotName: entry.name, week: week)
+        }
+        break
+    }
+
+    // 下一课：只考察今天的 class entry 中 start > t 的第一个命中，break 跳过，不跨天
     var next: ClassEntry?
-    for (i, slot) in schedule.timeSlots.enumerated() {
-        guard let start = minutesOfDay(slot.start), start > t else { continue }
-        if let hit = classEntry(schedule: schedule, dayKey: instant.weekdayKey,
-                                slotIndex: i, week: week) {
+    for entry in layout.entries {
+        guard entry.type == .`class`, let start = minutesOfDay(entry.start), start > t else {
+            continue
+        }
+        if let hit = matchClassEntry(schedule: schedule, dayKey: instant.weekdayKey,
+                                     slotId: entry.id, slotName: entry.name, week: week) {
             next = hit
             break
         }
     }
 
-    return NowResult(week: week, current: current, next: next)
+    return NowResult(week: week, current: current, currentBreak: currentBreak, next: next)
 }

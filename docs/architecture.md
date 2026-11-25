@@ -144,13 +144,13 @@ Kotlin：
 
 已实现：
 
-- `docs/format.md`、`docs/runtime.md` 定稿。
-- `shared/fixtures`：两份示例课表 + `expected.json`（22 个 case）。
-- 四端最小内核：JSONC 解析、周次计算、当前课/下一课求值；均通过 fixtures 的 22/22 单测。
+- `docs/format.md`（v2）、`docs/runtime.md` 定稿。v2 将时间表与课程表分离，时间点使用稳定 id，支持 break 与多套作息。
+- `shared/fixtures`：两份示例课表 + `expected.json`（26 个 case）。
+- 四端最小内核：JSONC 解析、时间表解析、周次计算、当前课/下一课/当前休息求值；均通过 fixtures 的 26/26 单测。
 - `mac/` 只读切片：默认路径与首次启动示例、文件/目录监听与防抖重载、完整课表网格、当前课高亮、周次导航、菜单栏今日课程、置顶悬浮 Bar。
-- `desktop/`：core 静态库、占位 GUI、`houndctl` CLI、CTest。
+- `desktop/`：core 静态库、占位 GUI、`houndctl` CLI（支持 `--layout`）、CTest。
 - `android/`：`:core` 内核、Compose 占位页。
-- `shared/web/`：Vite + TS 只读课表页（本地 mock 数据）。
+- `shared/web/`：Vite + TS 只读课表页（本地 mock 数据），支持 break 状态展示。
 
 [todo]：
 

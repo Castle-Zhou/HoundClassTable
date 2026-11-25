@@ -19,7 +19,7 @@ struct MenuBarContent: View {
             } else {
                 ForEach(model.todayEntries) { item in
                     HStack {
-                        Text("\(item.timeSlot.start)  \(model.subject(for: item.entry)?.name ?? item.entry.subject)")
+                        Text("\(item.timeEntry.start)  \(model.subject(for: item.entry)?.name ?? item.entry.subject)")
                         if item.entry.slot == model.now?.current?.slot {
                             Text("正在上")
                         }

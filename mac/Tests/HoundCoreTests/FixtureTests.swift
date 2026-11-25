@@ -9,6 +9,8 @@ final class FixtureTests: XCTestCase {
         struct Case: Decodable {
             var file: String
             var at: String
+            /// 可选的时间表 id；省略时使用课表的 defaultTimeLayout。
+            var layout: String?
             var expect: NowResult
         }
         var cases: [Case]
@@ -26,7 +28,7 @@ final class FixtureTests: XCTestCase {
         let expectedURL = fixturesDir.appending(path: "expected.json")
         let expectedData = try Data(contentsOf: expectedURL)
         let expected = try JSONDecoder().decode(ExpectedFile.self, from: expectedData)
-        XCTAssertEqual(expected.cases.count, 22, "fixture 数量变化时请同步更新测试")
+        XCTAssertEqual(expected.cases.count, 26, "fixture 数量变化时请同步更新测试")
 
         // 课表按文件名缓存，避免重复解析
         var schedules: [String: Schedule] = [:]
@@ -40,7 +42,7 @@ final class FixtureTests: XCTestCase {
                 XCTFail("case \(index): 无法解析 at = \(testCase.at)")
                 continue
             }
-            let result = currentAndNext(schedule: schedule, at: instant)
+            let result = currentAndNext(schedule: schedule, at: instant, layoutId: testCase.layout)
             XCTAssertEqual(result, testCase.expect,
                            "case \(index) (\(testCase.file) @ \(testCase.at))")
         }

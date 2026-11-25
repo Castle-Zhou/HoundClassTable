@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QPair>
 #include <QString>
+#include <QTime>
 #include <QVector>
 
 #include <optional>
@@ -12,10 +13,18 @@
 // 内核语义与 docs/format.md 一致，详见该文档。
 namespace hound {
 
-struct TimeSlot {
-    QString name;
+// 时间表中的一个时间点。type 为 "class" 或 "break"。
+struct TimeEntry {
+    QString id;   // 稳定 id，也是 grid 的 key
+    QString name; // 显示名
+    QString type;
     QTime start;
     QTime end;
+};
+
+struct TimeLayout {
+    QString name;
+    QVector<TimeEntry> entries; // 按 start 升序
 };
 
 struct Subject {
@@ -38,27 +47,38 @@ struct Schedule {
     int formatVersion = 0;
     QString name;
     QDate semesterStart;
-    QVector<TimeSlot> timeSlots;
+    QString defaultTimeLayout;
+    QHash<QString, TimeLayout> timeLayouts;
     QHash<QString, Subject> subjects;
-    // 星期 key（"mon".."sun"）-> 各节次格子 -> 周次规则数组
-    QHash<QString, QVector<QVector<Rule>>> grid;
+    // 星期 key（"mon".."sun"）-> 时间点 id -> 周次规则数组
+    QHash<QString, QHash<QString, QVector<Rule>>> grid;
 };
 
 // 一节课的解析结果。location 为 null QString 表示无教室。
 struct ClassInfo {
-    int slot = 0; // 节次，从 1 开始
+    QString slot;     // 时间点 id
+    QString slotName; // 当前时间表中该 entry 的显示名
     QString subject;
     QString location;
+};
+
+struct BreakInfo {
+    QString id;
+    QString name;
+    QTime start;
+    QTime end;
 };
 
 struct CurrentAndNext {
     int week = 1;
     std::optional<ClassInfo> current;
+    std::optional<BreakInfo> currentBreak;
     std::optional<ClassInfo> next;
 };
 
 // 解析 schedule.jsonc 文本。失败返回 false 并填充 error。
-// 会校验 formatVersion、时间格式、weeks 表达式与 subject 引用。
+// 会校验 formatVersion（必须为 2）、时间格式、layout/entry 结构、
+// weeks 表达式与 subject 引用。
 bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error = nullptr);
 
 // 解析 "1-8,10" 形式的 weeks 表达式为闭区间列表。失败返回 false。
@@ -68,6 +88,8 @@ bool parseWeeks(const QString &expr, QVector<QPair<int, int>> &out);
 int weekNumber(const QDateTime &at, const QDate &semesterStart);
 
 // 按 format.md 语义求值：起点闭终点开、规则取第一条命中、下一课不跨天。
-CurrentAndNext currentAndNext(const Schedule &schedule, const QDateTime &at);
+// layoutId 为空时使用 schedule.defaultTimeLayout；不存在的时间表返回空结果。
+CurrentAndNext currentAndNext(const Schedule &schedule, const QDateTime &at,
+                              const QString &layoutId = QString());
 
 } // namespace hound

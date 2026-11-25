@@ -18,13 +18,16 @@ import java.time.temporal.ChronoUnit
 data class Schedule(
     val formatVersion: Int,
     val meta: Meta,
-    val timeSlots: List<TimeSlot>,
+    val timeLayouts: Map<String, TimeLayout>,
     val subjects: Map<String, Subject>,
-    val grid: Map<String, List<List<Rule>>>,
+    val grid: Map<String, Map<String, List<Rule>>>,
 ) {
     init {
         require(formatVersion == FORMAT_VERSION) {
             "不支持的 formatVersion: $formatVersion（当前仅支持 $FORMAT_VERSION）"
+        }
+        require(meta.defaultTimeLayout in timeLayouts) {
+            "meta.defaultTimeLayout 引用了不存在的时间表: ${meta.defaultTimeLayout}"
         }
     }
 
@@ -32,7 +35,7 @@ data class Schedule(
     val semesterStart: LocalDate get() = LocalDate.parse(meta.semesterStart)
 
     companion object {
-        const val FORMAT_VERSION = 1
+        const val FORMAT_VERSION = 2
 
         @kotlinx.serialization.ExperimentalSerializationApi
         private val jsonc = Json {
@@ -51,11 +54,19 @@ data class Meta(
     val name: String,
     /** "YYYY-MM-DD"，学期第一周周一的日期。 */
     val semesterStart: String,
+    /** 默认使用的时间表 id，必须存在于 timeLayouts。 */
+    val defaultTimeLayout: String,
 )
 
+/** 时间表中的一个时间点（一节课或一个休息时段）。 */
 @Serializable
-data class TimeSlot(
+data class TimeEntry(
+    /** 时间点 id，同一时间表内唯一，也是 grid 的 key。 */
+    val id: String,
+    /** 显示名。 */
     val name: String,
+    /** "class" | "break"。 */
+    val type: String,
     /** "HH:MM"，24 小时制本地时间。 */
     val start: String,
     val end: String,
@@ -63,8 +74,41 @@ data class TimeSlot(
     val startTime: LocalTime get() = LocalTime.parse(start, HH_MM)
     val endTime: LocalTime get() = LocalTime.parse(end, HH_MM)
 
-    private companion object {
-        val HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    companion object {
+        const val TYPE_CLASS = "class"
+        const val TYPE_BREAK = "break"
+    }
+}
+
+/** 一套作息时间表。 */
+@Serializable
+data class TimeLayout(
+    /** 显示名，必填。 */
+    val name: String,
+    /** 时间点，按 start 升序排列。 */
+    val entries: List<TimeEntry>,
+) {
+    init {
+        val seenIds = mutableSetOf<String>()
+        var previousStart: LocalTime? = null
+        for (entry in entries) {
+            require(seenIds.add(entry.id)) {
+                "时间表「$name」中 entry id 重复: ${entry.id}"
+            }
+            require(entry.type == TimeEntry.TYPE_CLASS || entry.type == TimeEntry.TYPE_BREAK) {
+                "时间表「$name」中 entry ${entry.id} 的 type 非法: ${entry.type}（仅允许 class / break）"
+            }
+            require(entry.startTime < entry.endTime) {
+                "时间表「$name」中 entry ${entry.id} 的 start 必须早于 end: ${entry.start} - ${entry.end}"
+            }
+            val start = entry.startTime
+            previousStart?.let {
+                require(it <= start) {
+                    "时间表「$name」中 entries 必须按 start 非递减排列，entry ${entry.id} 的 start 为 ${entry.start}"
+                }
+            }
+            previousStart = start
+        }
     }
 }
 
@@ -119,18 +163,31 @@ fun parseWeeks(weeks: String): List<IntRange> =
 data class Evaluation(
     val week: Int,
     val current: ClassEntry?,
+    val currentBreak: BreakEntry?,
     val next: ClassEntry?,
 )
 
 /** 一节有课的格子。 */
 data class ClassEntry(
-    /** 节次数字，从 1 开始。 */
-    val slot: Int,
+    /** 时间点 id（字符串，grid 的 key）。 */
+    val slot: String,
+    /** 当前时间表中该 entry 的 name。 */
+    val slotName: String,
     /** 科目 id（subjects 字典的 key）。 */
     val subject: String,
     /** 解析后的教室：规则 location 优先，其次科目默认 location，否则 null。 */
     val location: String?,
 )
+
+/** 当前所在的休息时段。 */
+data class BreakEntry(
+    val id: String,
+    val name: String,
+    val start: String,
+    val end: String,
+)
+
+private val HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /**
  * 周次：第 1 周 = 包含 semesterStart 的那一周（每 7 天一周）。
@@ -145,43 +202,80 @@ fun weekNumber(at: LocalDate, semesterStart: LocalDate): Int {
 private val DAY_KEYS = arrayOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 /**
- * 在给定时刻求值课表：周次、当前课、下一课。
+ * 在给定时刻求值课表：周次、当前课、当前休息时段、下一课。
+ *
+ * [layoutId] 缺省时使用 meta.defaultTimeLayout。
  *
  * 语义（docs/format.md）：
- * - 时间槽起点闭、终点开；
+ * - 时间点起点闭、终点开；
+ * - 落在 break 内时 current = null、currentBreak 为该 break；
  * - 格子内规则按序取第一条命中；
- * - 下一课只在今天的后续节次里找，不跨天；正在上课时也从当前节次之后开始找。
+ * - 下一课只考察今天、start > t 且 type == class 的 entry，break 跳过，不跨天。
  */
-fun currentAndNext(schedule: Schedule, at: OffsetDateTime): Evaluation {
+fun currentAndNext(
+    schedule: Schedule,
+    at: OffsetDateTime,
+    layoutId: String? = null,
+): Evaluation {
     val date = at.toLocalDate()
     val time = at.toLocalTime()
     val week = weekNumber(date, schedule.semesterStart)
 
+    val layoutKey = layoutId ?: schedule.meta.defaultTimeLayout
+    val layout = schedule.timeLayouts[layoutKey]
+        ?: error("课表中不存在时间表: $layoutKey")
+
     val dayKey = DAY_KEYS[date.dayOfWeek.value - DayOfWeek.MONDAY.value]
     val dayGrid = schedule.grid[dayKey].orEmpty()
 
-    fun entryAt(slotIndex: Int): ClassEntry? {
-        val rules = dayGrid.getOrNull(slotIndex).orEmpty()
+    fun entryFor(entry: TimeEntry): ClassEntry? {
+        val rules = dayGrid[entry.id].orEmpty()
         val rule = rules.firstOrNull { it.matches(week) } ?: return null
         val subject = schedule.subjects[rule.subject]
             ?: error("grid 引用了不存在的科目: ${rule.subject}")
         return ClassEntry(
-            slot = slotIndex + 1,
+            slot = entry.id,
+            slotName = entry.name,
             subject = rule.subject,
             location = rule.location ?: subject.location,
         )
     }
 
-    // 当前节次：start <= t < end，起点闭终点开
-    val currentSlotIndex = schedule.timeSlots.indexOfFirst {
+    // 当前时段：start <= t < end，起点闭终点开
+    val currentEntry = layout.entries.firstOrNull {
         it.startTime <= time && time < it.endTime
     }
-    val current = if (currentSlotIndex >= 0) entryAt(currentSlotIndex) else null
+    val current: ClassEntry?
+    val currentBreak: BreakEntry?
+    when {
+        currentEntry == null -> {
+            current = null
+            currentBreak = null
+        }
+        currentEntry.type == TimeEntry.TYPE_BREAK -> {
+            current = null
+            currentBreak = BreakEntry(
+                id = currentEntry.id,
+                name = currentEntry.name,
+                start = currentEntry.start,
+                end = currentEntry.end,
+            )
+        }
+        else -> {
+            current = entryFor(currentEntry)
+            currentBreak = null
+        }
+    }
 
-    // 下一课：今天当前时刻之后开始的节次中，第一个有命中规则的格子
-    val next = schedule.timeSlots.indices
-        .filter { schedule.timeSlots[it].startTime > time }
-        .firstNotNullOfOrNull { entryAt(it) }
+    // 下一课：今天 start > t 的 class entry 中，第一个有命中规则的格子
+    val next = layout.entries
+        .filter { it.type == TimeEntry.TYPE_CLASS && it.startTime > time }
+        .firstNotNullOfOrNull { entryFor(it) }
 
-    return Evaluation(week = week, current = current, next = next)
+    return Evaluation(
+        week = week,
+        current = current,
+        currentBreak = currentBreak,
+        next = next,
+    )
 }

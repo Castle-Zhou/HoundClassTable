@@ -1,23 +1,45 @@
-// 高中固定课表示例：单双周轮换
+// 高中固定课表示例：单双周轮换 + 多套作息
 // 与 docs/format.md 示例一内容一致
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
 
   "meta": {
     "name": "高二（3）班 秋季课表",
     // 2025-09-01 是周一，第 1 周从这一天开始
     "semesterStart": "2025-09-01",
+    // 未指定时间表时使用常规作息
+    "defaultTimeLayout": "regular",
   },
 
-  "timeSlots": [
-    { "name": "第1节", "start": "08:00", "end": "08:45" },
-    { "name": "第2节", "start": "08:55", "end": "09:40" },
-    { "name": "第3节", "start": "10:00", "end": "10:45" },
-    { "name": "第4节", "start": "10:55", "end": "11:40" },
-    { "name": "第5节", "start": "14:00", "end": "14:45" },
-    { "name": "第6节", "start": "14:55", "end": "15:40" },
-    { "name": "第7节", "start": "15:55", "end": "16:40" },
-  ],
+  "timeLayouts": {
+    "regular": {
+      "name": "常规作息",
+      "entries": [
+        { "id": "p1", "name": "第1节", "type": "class", "start": "08:00", "end": "08:45" },
+        { "id": "p2", "name": "第2节", "type": "class", "start": "08:55", "end": "09:40" },
+        { "id": "p3", "name": "第3节", "type": "class", "start": "10:00", "end": "10:45" },
+        { "id": "p4", "name": "第4节", "type": "class", "start": "10:55", "end": "11:40" },
+        { "id": "lunch", "name": "午餐", "type": "break", "start": "11:40", "end": "13:30" },
+        { "id": "p5", "name": "第5节", "type": "class", "start": "14:00", "end": "14:45" },
+        { "id": "p6", "name": "第6节", "type": "class", "start": "14:55", "end": "15:40" },
+        { "id": "p7", "name": "第7节", "type": "class", "start": "15:55", "end": "16:40" },
+      ],
+    },
+    "winter": {
+      "name": "冬季作息",
+      // 复用 regular 的 id（同 id = 同一节课），整体后移 10 分钟；grid 无需改动
+      "entries": [
+        { "id": "p1", "name": "第1节", "type": "class", "start": "08:10", "end": "08:55" },
+        { "id": "p2", "name": "第2节", "type": "class", "start": "09:05", "end": "09:50" },
+        { "id": "p3", "name": "第3节", "type": "class", "start": "10:10", "end": "10:55" },
+        { "id": "p4", "name": "第4节", "type": "class", "start": "11:05", "end": "11:50" },
+        { "id": "lunch", "name": "午餐", "type": "break", "start": "11:50", "end": "13:40" },
+        { "id": "p5", "name": "第5节", "type": "class", "start": "14:10", "end": "14:55" },
+        { "id": "p6", "name": "第6节", "type": "class", "start": "15:05", "end": "15:50" },
+        { "id": "p7", "name": "第7节", "type": "class", "start": "16:05", "end": "16:50" },
+      ],
+    },
+  },
 
   "subjects": {
     "chinese":   { "name": "语文", "color": "#C0392B", "teacher": "张老师" },
@@ -29,32 +51,32 @@
   },
 
   "grid": {
-    "mon": [
-      /* 第1节 */ [ { "weeks": "1-20", "subject": "chinese" } ],
-      /* 第2节 */ [ { "weeks": "1-20", "subject": "math" } ],
+    "mon": {
+      /* 第1节 */ "p1": [ { "weeks": "1-20", "subject": "chinese" } ],
+      /* 第2节 */ "p2": [ { "weeks": "1-20", "subject": "math" } ],
       /* 第3节：单周物理、双周化学 */
-      [
+      "p3": [
         { "weeks": "1-20", "weekParity": "odd",  "subject": "physics" },
         { "weeks": "1-20", "weekParity": "even", "subject": "chemistry" },
       ],
-      /* 第4节 */ [],
-      /* 第5节 */ [ { "weeks": "1-20", "subject": "english" } ],
+      /* 第4节无课 */ "p4": [],
+      /* 第5节 */ "p5": [ { "weeks": "1-20", "subject": "english" } ],
       /* 第6节：单周体育、双周物理 */
-      [
+      "p6": [
         { "weeks": "1-20", "weekParity": "odd",  "subject": "pe" },
         { "weeks": "1-20", "weekParity": "even", "subject": "physics" },
       ],
-      /* 第7节 */ [],
-    ],
-    "tue": [
-      [ { "weeks": "1-20", "subject": "math" } ],
-      [ { "weeks": "1-20", "subject": "chinese" } ],
-      [ { "weeks": "1-20", "subject": "english" } ],
-      [],
-      [ { "weeks": "1-20", "subject": "chemistry" } ],
-      [],
-      [],
-    ],
+      // 第7节无课；缺失的格子等同于空
+    },
+    "tue": {
+      "p1": [ { "weeks": "1-20", "subject": "math" } ],
+      "p2": [ { "weeks": "1-20", "subject": "chinese" } ],
+      "p3": [ { "weeks": "1-20", "subject": "english" } ],
+      // 第4节无课；缺失的格子等同于空
+      "p5": [ { "weeks": "1-20", "subject": "chemistry" } ],
+      "p6": [],
+      // 第7节无课
+    },
     // 其余工作日从略（本示例中 wed-fri 全天为空）
     // 周末不出现 = 全天空
   }

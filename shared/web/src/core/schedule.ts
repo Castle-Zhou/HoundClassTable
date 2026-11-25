@@ -14,11 +14,33 @@ export interface ScheduleMeta {
   name: string;
   /** 学期第一周周一，"YYYY-MM-DD"。 */
   semesterStart: string;
+  /** 默认时间表 id，必须存在于 timeLayouts。 */
+  defaultTimeLayout: string;
 }
 
-export interface TimeSlot {
+/** 时间点类型：class 参与网格与下一课；break 只提供休息时段。 */
+export type EntryType = "class" | "break";
+
+export interface TimeEntry {
+  /** 时间点 id，同一套时间表内唯一，也是 grid 的 key。 */
+  id: string;
   name: string;
+  type: EntryType;
   /** "HH:MM"，本地时间，start < end。 */
+  start: string;
+  end: string;
+}
+
+export interface TimeLayout {
+  name: string;
+  /** 按 start 升序排列的时间点。 */
+  entries: TimeEntry[];
+}
+
+/** 当前生效时间表中的 break 时段。 */
+export interface BreakEntry {
+  id: string;
+  name: string;
   start: string;
   end: string;
 }
@@ -45,14 +67,17 @@ export interface Rule {
 export interface Schedule {
   formatVersion: number;
   meta: ScheduleMeta;
-  timeSlots: TimeSlot[];
+  timeLayouts: Record<string, TimeLayout>;
   subjects: Record<string, Subject>;
-  grid: Partial<Record<DayKey, Rule[][]>>;
+  /** 星期 → 时间点 id → 周次规则数组；缺失的格子视为空。 */
+  grid: Partial<Record<DayKey, Record<string, Rule[]>>>;
 }
 
 export interface ClassEntry {
-  /** 节次数字，从 1 开始。 */
-  slot: number;
+  /** 时间点 id（grid 的 key），不是节次数字。 */
+  slot: string;
+  /** 当前时间表中该 entry 的 name。 */
+  slotName: string;
   /** 科目 id（subjects 字典的 key）。 */
   subject: string;
   /** 解析后的教室：规则 location → 科目默认 location → null。 */
@@ -62,32 +87,90 @@ export interface ClassEntry {
 export interface NowAndNext {
   week: number;
   current: ClassEntry | null;
+  /** 当前时刻落在 break entry 内时为其时段，否则为 null。 */
+  currentBreak: BreakEntry | null;
   next: ClassEntry | null;
+}
+
+/** "HH:MM" 转为当天秒数；格式非法时抛错。 */
+function toSeconds(hhmm: string): number {
+  const m = typeof hhmm === "string" ? hhmm.match(/^(\d{2}):(\d{2})$/) : null;
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) {
+    throw new Error(`schedule: 非法时间 "${String(hhmm)}"`);
+  }
+  return Number(m[1]) * 3600 + Number(m[2]) * 60;
 }
 
 /** 解析并校验 JSONC 课表文本。文件不合法时抛 Error。 */
 export function parseSchedule(source: string): Schedule {
   const raw = parseJsonc(source) as Schedule;
 
-  if (raw === null || typeof raw !== "object") {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("schedule: 顶层必须是对象");
   }
-  if (raw.formatVersion !== 1) {
+  if (raw.formatVersion !== 2) {
     throw new Error(`schedule: 不支持的 formatVersion: ${String(raw.formatVersion)}`);
   }
   if (!raw.meta || typeof raw.meta.name !== "string" || typeof raw.meta.semesterStart !== "string") {
     throw new Error("schedule: meta.name / meta.semesterStart 缺失");
   }
-  if (!Array.isArray(raw.timeSlots) || !raw.subjects || !raw.grid) {
-    throw new Error("schedule: timeSlots / subjects / grid 缺失");
+  if (!raw.timeLayouts || !raw.subjects || !raw.grid) {
+    throw new Error("schedule: timeLayouts / subjects / grid 缺失");
+  }
+  if (typeof raw.meta.defaultTimeLayout !== "string") {
+    throw new Error("schedule: meta.defaultTimeLayout 缺失");
+  }
+  if (!Object.prototype.hasOwnProperty.call(raw.timeLayouts, raw.meta.defaultTimeLayout)) {
+    throw new Error(`schedule: defaultTimeLayout "${raw.meta.defaultTimeLayout}" 不在 timeLayouts 中`);
+  }
+
+  for (const [layoutId, layout] of Object.entries(raw.timeLayouts)) {
+    if (!layout || typeof layout.name !== "string" || !Array.isArray(layout.entries)) {
+      throw new Error(`schedule: timeLayouts.${layoutId} 缺少 name / entries`);
+    }
+    const seen = new Set<string>();
+    let prevStart = -1;
+    for (const entry of layout.entries) {
+      if (!entry || typeof entry.id !== "string" || typeof entry.name !== "string") {
+        throw new Error(`schedule: timeLayouts.${layoutId} 的 entry 缺少 id / name`);
+      }
+      if (seen.has(entry.id)) {
+        throw new Error(`schedule: timeLayouts.${layoutId} 的 entry id "${entry.id}" 重复`);
+      }
+      seen.add(entry.id);
+      if (entry.type !== "class" && entry.type !== "break") {
+        throw new Error(`schedule: timeLayouts.${layoutId} 的 entry "${entry.id}" type 非法: ${String(entry.type)}`);
+      }
+      const start = toSeconds(entry.start);
+      const end = toSeconds(entry.end);
+      if (start >= end) {
+        throw new Error(`schedule: timeLayouts.${layoutId} 的 entry "${entry.id}" start 不早于 end`);
+      }
+      if (start < prevStart) {
+        throw new Error(`schedule: timeLayouts.${layoutId} 的 entries 未按 start 升序排列`);
+      }
+      prevStart = start;
+    }
   }
 
   // 规则引用的科目必须存在于 subjects 字典，否则为文件错误
-  for (const cells of Object.values(raw.grid)) {
-    for (const cell of cells) {
-      for (const rule of cell) {
-        if (!(rule.subject in raw.subjects)) {
+  for (const [day, cells] of Object.entries(raw.grid)) {
+    if (!cells || typeof cells !== "object") {
+      throw new Error(`schedule: grid.${day} 必须是对象`);
+    }
+    for (const [slotId, rules] of Object.entries(cells)) {
+      if (!Array.isArray(rules)) {
+        throw new Error(`schedule: grid.${day}.${slotId} 必须是规则数组`);
+      }
+      for (const rule of rules) {
+        if (!rule || typeof rule.weeks !== "string" || typeof rule.subject !== "string") {
+          throw new Error(`schedule: grid.${day}.${slotId} 的规则缺少 weeks / subject`);
+        }
+        if (!Object.prototype.hasOwnProperty.call(raw.subjects, rule.subject)) {
           throw new Error(`schedule: 规则引用了未知科目 "${rule.subject}"`);
+        }
+        if (rule.weekParity !== undefined && rule.weekParity !== "odd" && rule.weekParity !== "even") {
+          throw new Error(`schedule: 非法 weekParity "${String(rule.weekParity)}"`);
         }
         parseWeeks(rule.weeks); // 顺带校验 weeks 字符串
       }
@@ -138,22 +221,15 @@ export function weekNumber(at: Date, semesterStart: string): number {
   return Math.max(1, Math.floor(days / 7) + 1);
 }
 
-/** "HH:MM" 转为当天秒数。 */
-function toSeconds(hhmm: string): number {
-  const [h, m] = hhmm.split(":").map(Number);
-  return h * 3600 + m * 60;
-}
-
-/** 取某天某节（slotIdx 从 0 开始）在该周命中的第一条规则，解析为 ClassEntry。 */
-function resolveSlot(schedule: Schedule, day: DayKey, slotIdx: number, week: number): ClassEntry | null {
-  const cells = schedule.grid[day];
-  if (!cells) return null;
-  const rules = cells[slotIdx];
+/** 取某天某个时间点在该周命中的第一条规则，解析为 ClassEntry。 */
+function resolveClassEntry(schedule: Schedule, day: DayKey, entry: TimeEntry, week: number): ClassEntry | null {
+  const rules = schedule.grid[day]?.[entry.id];
   if (!rules) return null;
   const hit = rules.find((r) => ruleMatches(r, week));
   if (!hit) return null;
   return {
-    slot: slotIdx + 1,
+    slot: entry.id,
+    slotName: entry.name,
     subject: hit.subject,
     location: hit.location ?? schedule.subjects[hit.subject].location ?? null,
   };
@@ -161,27 +237,46 @@ function resolveSlot(schedule: Schedule, day: DayKey, slotIdx: number, week: num
 
 /**
  * 当前课 / 下一课。
- * - 当前节次：start <= t < end（起点闭、终点开），命中规则才有课。
- * - 下一课：今天当前时刻之后（start > t）第一个有命中规则的节次；不跨天。
+ * - 当前时段：按 entries 顺序取第一个 start <= t < end（起点闭、终点开）；
+ *   break 产生 currentBreak，class 命中规则才有 current。
+ * - 下一课：今天当前时刻之后（start > t）的 class entry 中，按顺序第一个有命中规则的；不跨天。
+ * - 时间表：显式 layoutId，缺省用 meta.defaultTimeLayout。
  */
-export function currentAndNext(schedule: Schedule, at: Date): NowAndNext {
+export function currentAndNext(schedule: Schedule, at: Date, layoutId?: string): NowAndNext {
   const week = weekNumber(at, schedule.meta.semesterStart);
   const day = DAY_KEYS[at.getDay()];
   const t = at.getHours() * 3600 + at.getMinutes() * 60 + at.getSeconds();
 
+  const layoutKey = layoutId ?? schedule.meta.defaultTimeLayout;
+  const layout = schedule.timeLayouts[layoutKey];
+  if (!layout) throw new Error(`schedule: 未知时间表 "${layoutKey}"`);
+
   let current: ClassEntry | null = null;
+  let currentBreak: BreakEntry | null = null;
   let next: ClassEntry | null = null;
 
-  for (let i = 0; i < schedule.timeSlots.length; i++) {
-    const slot = schedule.timeSlots[i];
-    const start = toSeconds(slot.start);
-    const end = toSeconds(slot.end);
-    if (start <= t && t < end) {
-      current = resolveSlot(schedule, day, i, week);
-    } else if (t < start && next === null) {
-      next = resolveSlot(schedule, day, i, week);
+  const active = layout.entries.find((entry) => {
+    const start = toSeconds(entry.start);
+    return start <= t && t < toSeconds(entry.end);
+  });
+
+  if (active) {
+    if (active.type === "break") {
+      currentBreak = { id: active.id, name: active.name, start: active.start, end: active.end };
+    } else {
+      current = resolveClassEntry(schedule, day, active, week);
     }
   }
 
-  return { week, current, next };
+  for (const entry of layout.entries) {
+    if (entry.type !== "class") continue;
+    if (toSeconds(entry.start) <= t) continue;
+    const resolved = resolveClassEntry(schedule, day, entry, week);
+    if (resolved) {
+      next = resolved;
+      break;
+    }
+  }
+
+  return { week, current, currentBreak, next };
 }

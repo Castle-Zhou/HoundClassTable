@@ -4,18 +4,21 @@ import HoundCore
 // houndctl — 课表命令行工具
 //
 // 用法：
-//   houndctl now [schedule.jsonc] [--at <ISO时间>]
+//   houndctl now [schedule.jsonc] [--at <ISO时间>] [--layout <时间表id>]
 // 省略文件路径时按 HOUNDCLASSTABLE_FILE > 平台默认路径解析。
+// 省略 --layout 时使用课表的 meta.defaultTimeLayout。
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("houndctl: \(message)\n".utf8))
     exit(1)
 }
 
+let usage = "用法: houndctl now [schedule.jsonc] [--at <ISO时间>] [--layout <时间表id>]"
+
 let args = Array(CommandLine.arguments.dropFirst())
 
 guard let command = args.first else {
-    fail("用法: houndctl now [schedule.jsonc] [--at <ISO时间>]")
+    fail(usage)
 }
 
 switch command {
@@ -29,8 +32,16 @@ case "now":
         atString = rest[flagIndex + 1]
         rest.removeSubrange(flagIndex ... flagIndex + 1)
     }
+    var layoutId: String?
+    if let flagIndex = rest.firstIndex(of: "--layout") {
+        guard rest.indices.contains(flagIndex + 1) else {
+            fail("--layout 需要时间表 id 参数")
+        }
+        layoutId = rest[flagIndex + 1]
+        rest.removeSubrange(flagIndex ... flagIndex + 1)
+    }
     guard rest.count <= 1 else {
-        fail("用法: houndctl now [schedule.jsonc] [--at <ISO时间>]")
+        fail(usage)
     }
 
     let url = resolveScheduleURL(explicit: rest.first)
@@ -45,6 +56,10 @@ case "now":
         fail("课表解析失败: \(error)")
     }
 
+    if let layoutId, schedule.timeLayouts[layoutId] == nil {
+        fail("未知时间表: \(layoutId)")
+    }
+
     let instant: ScheduleInstant
     if let atString {
         guard let parsed = ScheduleInstant(iso8601: atString) else {
@@ -55,7 +70,7 @@ case "now":
         instant = ScheduleInstant(date: Date(), timeZone: .current)
     }
 
-    let result = currentAndNext(schedule: schedule, at: instant)
+    let result = currentAndNext(schedule: schedule, at: instant, layoutId: layoutId)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     guard let data = try? encoder.encode(result),

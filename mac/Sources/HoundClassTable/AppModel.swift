@@ -2,11 +2,11 @@ import Combine
 import Foundation
 import HoundCore
 
-/// 今日某节次的展示数据。
+/// 今日某时间点的展示数据。
 struct TodayEntry: Identifiable {
-    /// 节次下标，从 0 开始。
-    let id: Int
-    let timeSlot: Schedule.TimeSlot
+    /// 时间点 id。
+    let id: String
+    let timeEntry: Schedule.TimeEntry
     let entry: ClassEntry
 }
 
@@ -17,7 +17,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var schedule: Schedule?
     /// 文件读取或解析错误；成功后清空。
     @Published private(set) var loadError: String?
-    /// 当前时刻的周次、当前课与下一课。
+    /// 当前时刻的周次、当前课、当前休息时段与下一课。
     @Published private(set) var now: NowResult?
     /// 界面正在展示的周次。
     @Published private(set) var displayWeek: Int = 1
@@ -71,11 +71,20 @@ final class AppModel: ObservableObject {
     /// 资源缺失时的最小可用课表，保证首次启动不会没有文件。
     private static let fallbackSchedule = """
     {
-      "formatVersion": 1,
-      "meta": { "name": "我的课表", "semesterStart": "2025-09-01" },
-      "timeSlots": [
-        { "name": "第 1 节", "start": "08:00", "end": "08:45" }
-      ],
+      "formatVersion": 2,
+      "meta": {
+        "name": "我的课表",
+        "semesterStart": "2025-09-01",
+        "defaultTimeLayout": "regular"
+      },
+      "timeLayouts": {
+        "regular": {
+          "name": "常规作息",
+          "entries": [
+            { "id": "p1", "name": "第 1 节", "type": "class", "start": "08:00", "end": "08:45" }
+          ]
+        }
+      },
       "subjects": {},
       "grid": {}
     }
@@ -109,15 +118,24 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 用当前时刻重算周次、当前课与下一课。
+    /// 用当前时刻重算周次、当前课、当前休息时段与下一课。
     func refreshNow() {
         guard let schedule else { return }
         let instant = ScheduleInstant(date: Date(), timeZone: .current)
-        let result = currentAndNext(schedule: schedule, at: instant)
+        let result = currentAndNext(schedule: schedule, at: instant,
+                                    layoutId: schedule.meta.defaultTimeLayout)
         now = result
         if followsCurrentWeek {
             displayWeek = result.week
         }
+    }
+
+    // MARK: - 时间表
+
+    /// 当前生效的时间表：v2 默认使用 meta.defaultTimeLayout。
+    var timeLayout: Schedule.TimeLayout? {
+        guard let schedule else { return nil }
+        return schedule.timeLayouts[schedule.meta.defaultTimeLayout]
     }
 
     // MARK: - 周次导航
@@ -126,7 +144,7 @@ final class AppModel: ObservableObject {
         guard let schedule else { return max(displayWeek, 1) }
         var maximum = now?.week ?? 1
         for cells in schedule.grid.values {
-            for rules in cells {
+            for rules in cells.values {
                 for rule in rules {
                     for weeks in parseWeeks(rule.weeks) {
                         maximum = max(maximum, weeks.upperBound)
@@ -154,31 +172,33 @@ final class AppModel: ObservableObject {
 
     // MARK: - 查询辅助
 
-    /// 展示用：取某天某节次在指定周的课。
-    func entry(dayKey: String, slotIndex: Int, week: Int) -> ClassEntry? {
+    /// 展示用：取某天某时间点在指定周的课。
+    func entry(dayKey: String, slotId: String, week: Int) -> ClassEntry? {
         guard let schedule else { return nil }
-        return classEntry(schedule: schedule, dayKey: dayKey, slotIndex: slotIndex, week: week)
+        return classEntry(schedule: schedule, dayKey: dayKey, slotId: slotId, week: week,
+                          layoutId: schedule.meta.defaultTimeLayout)
     }
 
     func subject(for entry: ClassEntry) -> Schedule.Subject? {
         schedule?.subjects[entry.subject]
     }
 
-    func timeSlot(for entry: ClassEntry) -> Schedule.TimeSlot? {
-        guard let schedule, entry.slot >= 1, entry.slot <= schedule.timeSlots.count else {
-            return nil
-        }
-        return schedule.timeSlots[entry.slot - 1]
+    /// 按时间点 id 在当前时间表中查起止时间。
+    func timeEntry(for entry: ClassEntry) -> Schedule.TimeEntry? {
+        timeLayout?.entries.first { $0.id == entry.slot }
     }
 
-    /// 今天的课程（按节次顺序，包含已结束的课）。
+    /// 今天的课程（按当前时间表的 class entry 顺序，包含已结束的课）。
     var todayEntries: [TodayEntry] {
-        guard let schedule, let now else { return [] }
+        guard let schedule, let now, let layout = timeLayout else { return [] }
         let instant = ScheduleInstant(date: Date(), timeZone: .current)
-        return schedule.timeSlots.enumerated().compactMap { index, timeSlot in
-            guard let entry = classEntry(schedule: schedule, dayKey: instant.weekdayKey,
-                                         slotIndex: index, week: now.week) else { return nil }
-            return TodayEntry(id: index, timeSlot: timeSlot, entry: entry)
+        return layout.entries.compactMap { timeEntry in
+            guard timeEntry.type == .`class`,
+                  let entry = classEntry(schedule: schedule, dayKey: instant.weekdayKey,
+                                         slotId: timeEntry.id, week: now.week,
+                                         layoutId: schedule.meta.defaultTimeLayout)
+            else { return nil }
+            return TodayEntry(id: timeEntry.id, timeEntry: timeEntry, entry: entry)
         }
     }
 
@@ -255,5 +275,12 @@ final class AppModel: ObservableObject {
                 self?.refreshNow()
             }
         }
+    }
+}
+
+extension BreakEntry {
+    /// 界面展示的休息状态标题：午餐显示“午餐中”，其他 break 显示“休息中”。
+    var displayTitle: String {
+        name.contains("午餐") ? "午餐中" : "休息中"
     }
 }

@@ -23,6 +23,12 @@ struct BarView: View {
                     Divider()
                     compactNext(next)
                 }
+            } else if let currentBreak = model.now?.currentBreak {
+                breakRow(currentBreak)
+                if let next = model.now?.next {
+                    Divider()
+                    compactNext(next)
+                }
             } else if let next = model.now?.next {
                 entryRow(prefix: "下一节", entry: next)
             } else {
@@ -54,8 +60,8 @@ struct BarView: View {
                     Text(prefix)
                         .font(.caption.bold())
                         .foregroundStyle(.secondary)
-                    if let slot = model.timeSlot(for: entry) {
-                        Text("\(slot.start)–\(slot.end)")
+                    if let timeEntry = model.timeEntry(for: entry) {
+                        Text("\(timeEntry.start)–\(timeEntry.end)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
@@ -74,6 +80,24 @@ struct BarView: View {
         }
     }
 
+    private func breakRow(_ currentBreak: BreakEntry) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(.secondary.opacity(0.45))
+                .frame(width: 5, height: 42)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(currentBreak.displayTitle)
+                    .font(.title3.bold())
+                Text("\(currentBreak.name) · 至 \(currentBreak.end)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
     private func compactNext(_ entry: ClassEntry) -> some View {
         HStack(spacing: 6) {
             Text("下一节")
@@ -81,8 +105,8 @@ struct BarView: View {
                 .foregroundStyle(.secondary)
             Text(model.subject(for: entry)?.name ?? entry.subject)
                 .font(.caption)
-            if let slot = model.timeSlot(for: entry) {
-                Text(slot.start)
+            if let timeEntry = model.timeEntry(for: entry) {
+                Text(timeEntry.start)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }

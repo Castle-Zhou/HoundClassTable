@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentAndNext, parseSchedule, type ClassEntry, type Schedule } from "../src/core/schedule";
+import { currentAndNext, parseSchedule, type BreakEntry, type ClassEntry, type Schedule } from "../src/core/schedule";
 import expectedJson from "../../fixtures/expected.json?raw";
 import highSchoolJsonc from "../../fixtures/high-school.schedule.jsonc?raw";
 import universityJsonc from "../../fixtures/university.schedule.jsonc?raw";
@@ -14,10 +14,13 @@ interface ExpectedCase {
   file: string;
   /** ISO 8601 本地时间（带时区偏移，如 "2025-09-01T08:25:00+08:00"）。 */
   at: string;
+  /** 可选的时间表 id；省略 = meta.defaultTimeLayout。 */
+  layout?: string;
   comment?: string;
   expect: {
     week: number;
     current: ClassEntry | null;
+    currentBreak: BreakEntry | null;
     next: ClassEntry | null;
   };
 }
@@ -55,11 +58,17 @@ function loadSchedule(file: string): Schedule {
 }
 
 describe("shared/fixtures 语料（与 docs/format.md 语义逐字段比对）", () => {
-  it.each(cases.map((c, i) => [i, c] as const))("case %d: %s", (_i, c) => {
+  it("语料包含 26 个 case", () => {
+    expect(cases).toHaveLength(26);
+  });
+
+  it.each(cases.map((c, i) => [i, c.comment ?? c.at, c] as const))("case %d: %s", (_i, _label, c) => {
     const schedule = loadSchedule(c.file);
-    const result = currentAndNext(schedule, toLocalDate(c.at));
-    expect(result.week, `${c.comment ?? c.at} — week`).toBe(c.expect.week);
-    expect(result.current, `${c.comment ?? c.at} — current`).toEqual(c.expect.current);
-    expect(result.next, `${c.comment ?? c.at} — next`).toEqual(c.expect.next);
+    const result = currentAndNext(schedule, toLocalDate(c.at), c.layout);
+    const label = c.comment ?? c.at;
+    expect(result.week, `${label} — week`).toBe(c.expect.week);
+    expect(result.current, `${label} — current`).toEqual(c.expect.current);
+    expect(result.currentBreak, `${label} — currentBreak`).toEqual(c.expect.currentBreak);
+    expect(result.next, `${label} — next`).toEqual(c.expect.next);
   });
 });
