@@ -146,7 +146,7 @@ final class ScheduleEditorTests: XCTestCase {
 
     // MARK: - 快速排课
 
-    func testApplyDayScheduleInsertsRulesAtFront() throws {
+    func testApplyDayScheduleReplacesTargetWeeksAndSplitsRules() throws {
         var editor = try makeEditor()
 
         try editor.applyDaySchedule(dayKey: "mon", weeks: "5", assignments: [
@@ -156,10 +156,35 @@ final class ScheduleEditorTests: XCTestCase {
 
         XCTAssertEqual(editor.schedule.grid["mon"]?["p1"], [
             Schedule.Rule(weeks: "5", subject: "physics"),
-            Schedule.Rule(weeks: "1-20", subject: "math"),
+            Schedule.Rule(weeks: "1-4,6-20", subject: "math"),
         ])
         XCTAssertEqual(editor.schedule.grid["mon"]?["p2"],
                        [Schedule.Rule(weeks: "5", subject: "math")], "缺失的格子应创建")
+        XCTAssertNil(resolveEntry(schedule: editor.schedule, dayKey: "mon",
+                                  slotId: "p3", week: 5)?.subject,
+                     "未出现在安排中的节在目标周次内清空")
+        XCTAssertNoThrow(try validateSchedule(editor.schedule))
+    }
+
+    func testApplyDayScheduleCanBreakExistingSpan() throws {
+        var editor = try makeEditor()
+        try editor.setRules(dayKey: "mon", slotId: "p1", rules: [
+            Schedule.Rule(weeks: "1-20", subject: "physics", span: 2),
+        ])
+
+        try editor.applyDaySchedule(dayKey: "mon", weeks: "5", assignments: [
+            DayScheduleAssignment(slotId: "p1", subject: "physics"),
+            DayScheduleAssignment(slotId: "p2", subject: "math"),
+        ])
+
+        XCTAssertEqual(resolveEntry(schedule: editor.schedule, dayKey: "mon",
+                                    slotId: "p2", week: 5)?.subject, "math",
+                       "目标周次内应能打断原有连堂")
+        XCTAssertEqual(resolveEntry(schedule: editor.schedule, dayKey: "mon",
+                                    slotId: "p2", week: 6)?.subject, "physics",
+                       "其他周次的连堂仍应保留")
+        XCTAssertEqual(resolveEntry(schedule: editor.schedule, dayKey: "mon",
+                                    slotId: "p2", week: 6)?.span, 2)
         XCTAssertNoThrow(try validateSchedule(editor.schedule))
     }
 

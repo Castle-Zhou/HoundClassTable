@@ -424,7 +424,7 @@ final class AppModel: ObservableObject {
         refreshNow()
     }
 
-    /// 快速排课：给某天多个时间点插入目标周次的规则，成功后标记未保存并刷新当前课。
+    /// 快速排课：用给定安排替换目标周次中某天的课程，成功后标记未保存并刷新当前课。
     /// 校验失败时抛错且不落地。
     func applyDaySchedule(dayKey: String, weeks: String,
                           assignments: [HoundCore.DayScheduleAssignment]) throws {

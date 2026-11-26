@@ -127,26 +127,53 @@ public struct ScheduleEditor {
         schedule = updated
     }
 
-    /// 快速排课：给某天的多个时间点批量插入目标周次的规则。
+    /// 快速排课：用 `assignments` 替换目标周次中某天的完整安排。
     ///
-    /// 每条分配都会在对应格子的规则数组最前面插入 `{weeks, subject, span}`，
-    /// 因此目标周次优先命中新安排，其余周次仍回退到原有规则。
-    /// 空分配为无操作；所有修改先在副本上完成，再统一 `validateSchedule`，
-    /// 校验失败时 `schedule` 保持不变。
+    /// 先从该天现有规则中扣除目标周次（跨周规则会按周拆开，其余周次保留），
+    /// 再按锚点写入新的 `{weeks, subject, span}` 规则；没有出现在 `assignments`
+    /// 中的时间点在目标周次内即为空堂。空分配为无操作，避免误清空。
+    /// 所有修改先在副本上完成，再统一 `validateSchedule`，校验失败时
+    /// `schedule` 保持不变。
     public mutating func applyDaySchedule(dayKey: String, weeks: String,
                                           assignments: [DayScheduleAssignment]) throws {
         let spec = weeks.trimmingCharacters(in: .whitespacesAndNewlines)
-        _ = try parseWeeksStrict(spec)
+        let targetWeeks = try parseWeeksStrict(spec)
         guard !assignments.isEmpty else { return }
 
         var updated = schedule
+        if var cells = updated.grid[dayKey] {
+            for slotId in Array(cells.keys) {
+                guard var rules = cells[slotId] else { continue }
+                rules = rules.compactMap { rule in
+                    var rule = rule
+                    let remaining = subtractingWeeks(targetWeeks, from: parseWeeks(rule.weeks))
+                    guard !remaining.isEmpty else { return nil }
+                    rule.weeks = weeksString(remaining)
+                    return rule
+                }
+                if rules.isEmpty {
+                    cells.removeValue(forKey: slotId)
+                } else {
+                    cells[slotId] = rules
+                }
+            }
+            if cells.isEmpty {
+                updated.grid.removeValue(forKey: dayKey)
+            } else {
+                updated.grid[dayKey] = cells
+            }
+        }
+
+        var cells = updated.grid[dayKey] ?? [:]
         for assignment in assignments {
             let span = assignment.span.flatMap { $0 > 1 ? $0 : nil }
             let rule = Schedule.Rule(weeks: spec, subject: assignment.subject, span: span)
-            var rules = updated.grid[dayKey]?[assignment.slotId] ?? []
+            var rules = cells[assignment.slotId] ?? []
             rules.insert(rule, at: 0)
-            updated.grid[dayKey, default: [:]][assignment.slotId] = rules
+            cells[assignment.slotId] = rules
         }
+        updated.grid[dayKey] = cells
+
         try validateSchedule(updated)
         schedule = updated
     }
@@ -199,6 +226,38 @@ public struct ScheduleEditor {
             }
         }
     }
+}
+
+/// 从周次区间集合中扣除 `removal`，用于只替换目标周次并保留其余周次。
+private func subtractingWeeks(_ removal: [ClosedRange<Int>],
+                              from ranges: [ClosedRange<Int>]) -> [ClosedRange<Int>] {
+    var result = ranges
+    for removed in removal {
+        var remaining: [ClosedRange<Int>] = []
+        for range in result {
+            if removed.upperBound < range.lowerBound || removed.lowerBound > range.upperBound {
+                remaining.append(range)
+                continue
+            }
+            if removed.lowerBound > range.lowerBound {
+                remaining.append(range.lowerBound...(removed.lowerBound - 1))
+            }
+            if removed.upperBound < range.upperBound {
+                remaining.append((removed.upperBound + 1)...range.upperBound)
+            }
+        }
+        result = remaining
+    }
+    return result
+}
+
+/// 把周次区间集合写回 `weeks` 字符串（升序、单周不写区间）。
+private func weeksString(_ ranges: [ClosedRange<Int>]) -> String {
+    ranges.map { range in
+        range.lowerBound == range.upperBound
+            ? "\(range.lowerBound)"
+            : "\(range.lowerBound)-\(range.upperBound)"
+    }.joined(separator: ",")
 }
 
 /// 以自午夜起的分钟数表示的时间点起止，供纯函数形式的时间重排使用。
