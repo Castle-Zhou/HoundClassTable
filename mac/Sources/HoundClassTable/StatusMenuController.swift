@@ -31,7 +31,9 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         if let button = statusItem.button {
             button.image = nil
             button.title = ""
-            button.toolTip = "课表"
+            // 不使用 toolTip：状态栏项的悬停提示会作为独立小窗停留/跨 Space 重现。
+            // 无障碍名称仍然保留，VoiceOver 可以读出用途。
+            button.setAccessibilityLabel("课表")
 
             let itemView = PassthroughHostingView(rootView: MenuBarItemView(model: model))
             itemView.translatesAutoresizingMaskIntoConstraints = false
