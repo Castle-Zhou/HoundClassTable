@@ -59,11 +59,20 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
 
         let width: CGFloat
         switch model.barPhase {
-        case .current(let block), .next(let block, _):
+        case .current(let block):
             let name = model.shortName(for: block.entry)
             let nameWidth = (name as NSString).size(withAttributes: [.font: nameFont]).width
             let leftWidth = 6 + 3 + nameWidth
             width = leftWidth + gap + rightBlockWidth + padding
+
+        case .next(let block, let minutesUntil):
+            let name = model.shortName(for: block.entry)
+            let nameWidth = (name as NSString).size(withAttributes: [.font: nameFont]).width
+            let leftWidth = 6 + 3 + nameWidth
+            let label = MenuBarItemView.nextLabel(block, minutesUntil: minutesUntil)
+            let labelWidth = (label as NSString)
+                .size(withAttributes: [.font: NSFont.systemFont(ofSize: 8)]).width
+            width = leftWidth + gap + max(36, labelWidth) + padding
         case .finished:
             let text = model.todayBlocks.isEmpty ? "今天没课" : "课程结束"
             let textWidth = (text as NSString)

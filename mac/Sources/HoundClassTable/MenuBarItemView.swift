@@ -44,7 +44,6 @@ struct MenuBarItemView: View {
             VStack(alignment: .trailing, spacing: 1) {
                 Text("\(remaining) 分钟")
                     .font(.system(size: 8))
-                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 progressBar(progress)
                     .frame(width: 38, height: 3)
@@ -69,17 +68,21 @@ struct MenuBarItemView: View {
 
             Spacer(minLength: 2)
 
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(countdown(minutesUntil))
-                    .font(.system(size: 7))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Capsule()
-                    .fill(.white.opacity(0.22))
-                    .frame(width: 38, height: 3)
-            }
-            .frame(width: 44, alignment: .trailing)
+            Text(Self.nextLabel(block, minutesUntil: minutesUntil))
+                .font(.system(size: 8))
+                .fixedSize(horizontal: true, vertical: false)
         }
+    }
+
+    /// 30 分钟及以上显示具体开始时间，30 分钟内显示剩余时间。
+    static func nextLabel(_ block: TodayBlock, minutesUntil: Int) -> String {
+        if minutesUntil >= 30 {
+            return "\(block.start) 开始"
+        }
+        if minutesUntil <= 0 {
+            return "即将开始"
+        }
+        return "\(minutesUntil) 分钟后"
     }
 
     private var finished: some View {
