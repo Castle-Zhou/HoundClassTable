@@ -95,6 +95,10 @@ final class WebServiceController: ObservableObject, WebDataSource {
         if let bundled = Bundle.module.url(forResource: "web", withExtension: nil) {
             candidates.append(bundled)
         }
+        // 打包后的 .app 把 shared/web/dist 拷到 Contents/Resources/web。
+        if let resourceURL = Bundle.main.resourceURL {
+            candidates.append(resourceURL.appending(path: "web", directoryHint: .isDirectory))
+        }
 
         let workingDirectory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath,
                                    isDirectory: true)
