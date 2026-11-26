@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var webService: WebServiceController?
     private var mainWindow: MainWindowController?
     private var statusMenu: StatusMenuController?
+    private var syncController: SyncController?
 
     static func main() {
         let app = NSApplication.shared
@@ -27,12 +28,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = AppModel()
         let webService = WebServiceController(model: model)
         let mainWindow = MainWindowController(model: model)
+        let syncController = SyncController(model: model)
         let statusMenu = StatusMenuController(model: model,
                                               mainWindow: mainWindow,
-                                              webService: webService)
+                                              webService: webService,
+                                              syncController: syncController)
+        model.onDidSave = { [weak syncController] in
+            syncController?.autoSyncAfterSave()
+        }
         self.model = model
         self.webService = webService
         self.mainWindow = mainWindow
+        self.syncController = syncController
         self.statusMenu = statusMenu
         webService.start()
     }

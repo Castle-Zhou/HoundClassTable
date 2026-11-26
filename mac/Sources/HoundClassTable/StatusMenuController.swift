@@ -10,16 +10,21 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     private let model: AppModel
     private let mainWindow: MainWindowController
     private let webService: WebServiceController
+    private let syncController: SyncController
+    private let syncSettingsWindow: SyncSettingsWindowController
 
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
     private var cancellables = Set<AnyCancellable>()
     private let rightBlockWidth: CGFloat = 44
 
-    init(model: AppModel, mainWindow: MainWindowController, webService: WebServiceController) {
+    init(model: AppModel, mainWindow: MainWindowController,
+         webService: WebServiceController, syncController: SyncController) {
         self.model = model
         self.mainWindow = mainWindow
         self.webService = webService
+        self.syncController = syncController
+        self.syncSettingsWindow = SyncSettingsWindowController(controller: syncController)
         self.statusItem = NSStatusBar.system.statusItem(withLength: 150)
         super.init()
 
@@ -119,8 +124,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
                 .size(withAttributes: [.font: font]).width
             textWidth = max(textWidth, width)
         }
-        for title in ["显示主窗口", "在浏览器中打开课表", "重新加载课表",
-                      "在访达中显示课表文件", "退出 HoundClassTable"] {
+        for title in ["显示主窗口", "在浏览器中打开课表", "立即同步", "同步设置…",
+                      "重新加载课表", "在访达中显示课表文件", "退出 HoundClassTable"] {
             let width = (title as NSString)
                 .size(withAttributes: [.font: font]).width
             textWidth = max(textWidth, width)
@@ -212,6 +217,12 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
                   #selector(revealSchedule), to: menu)
 
         menu.addItem(.separator())
+        addAction("立即同步", systemImage: "arrow.triangle.2.circlepath",
+                  #selector(syncNow), to: menu)
+        addAction("同步设置…", systemImage: "gearshape",
+                  #selector(openSyncSettings), to: menu)
+
+        menu.addItem(.separator())
         addAction("退出 HoundClassTable", systemImage: "power", #selector(quit), to: menu)
     }
 
@@ -244,6 +255,48 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
 
     @objc private func revealSchedule() {
         NSWorkspace.shared.activateFileViewerSelecting([model.fileURL])
+    }
+
+    @objc private func openSyncSettings() {
+        syncSettingsWindow.show()
+    }
+
+    @objc private func syncNow() {
+        Task {
+            await syncController.syncNow()
+            if syncController.conflictPending {
+                presentSyncConflict()
+            } else if let error = syncController.errorText {
+                presentSyncError(error)
+            }
+        }
+    }
+
+    private func presentSyncConflict() {
+        let alert = NSAlert()
+        alert.messageText = "同步冲突"
+        alert.informativeText = "本地与远端都相对上次同步发生了修改。选择保留哪一边。"
+        alert.addButton(withTitle: "上传本地")
+        alert.addButton(withTitle: "下载远端")
+        alert.addButton(withTitle: "取消")
+
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            Task { await syncController.syncNow(force: .upload) }
+        case .alertSecondButtonReturn:
+            Task { await syncController.syncNow(force: .download) }
+        default:
+            break
+        }
+    }
+
+    private func presentSyncError(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "同步失败"
+        alert.informativeText = message
+        alert.addButton(withTitle: "好")
+        alert.runModal()
+        syncController.clearError()
     }
 
     @objc private func quit() {

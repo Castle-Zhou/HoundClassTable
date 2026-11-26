@@ -15,7 +15,7 @@ public enum ScheduleFileError: Error, Equatable, LocalizedError {
 }
 
 /// 课表文件读写封装：读取 UTF-8 文本并解析，保存使用原子写入。
-public struct ScheduleFileStore {
+public struct ScheduleFileStore: Sendable {
     public let url: URL
 
     public init(url: URL) {

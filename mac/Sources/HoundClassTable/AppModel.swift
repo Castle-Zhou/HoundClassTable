@@ -66,6 +66,9 @@ final class AppModel: ObservableObject {
 
     let fileURL: URL
 
+    /// 保存成功后调用；用于触发自动同步等副作用。
+    var onDidSave: (() -> Void)?
+
     private let fileStore: ScheduleFileStore
     /// 最近一次成功加载或保存时的文件文本，用于判断磁盘是否被外部修改。
     private var loadedText: String?
@@ -554,6 +557,7 @@ final class AppModel: ObservableObject {
             pendingSaveConflict = false
             saveError = nil
             refreshNow()
+            onDidSave?()
         } catch {
             saveError = "保存失败：\(error.localizedDescription)"
         }

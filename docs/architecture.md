@@ -147,14 +147,18 @@ Kotlin：
 - 四端最小内核：JSONC 解析、时间表解析、按天选择时间表、周次计算、当前课/下一课/当前休息/连堂覆盖求值；fixtures 31 个 case，四端均通过 31/31。
 - `mac/` 只读展示 + 编辑器：默认路径与首次启动示例、文件/目录监听与防抖重载、课表网格（连堂合并渲染）、当前课高亮、周次导航、菜单栏状态面板（当前课进度/下一节/今日结束）；支持格子规则编辑、科目管理、时间表时间轴编辑、按星期设置时间表规则、快速排课、连堂 span 校验、规范化 JSONC 保存与外部修改冲突检测。
 - `mac/` 内嵌只读 Web 服务：`HoundWeb` 监听 `127.0.0.1:8787`，提供 `GET /api/schedule`、`GET /api/now`、`GET /api/health`，托管 `shared/web/dist` 静态资源；菜单栏可打开浏览器视图，App 退出时停服。契约见 [`api.md`](api.md)。
-- `desktop/`：core 静态库、占位 GUI、`houndctl` CLI（支持 `--layout`）、CTest。
-- `android/`：`:core` 内核、Compose 占位页。
+- 数据层与 WebDAV 同步：三端内核使用同一套同步算法，以整个 `schedule.jsonc` 为同步单元，双端修改时拒绝自动覆盖；配置保存在课表同目录的 `sync.jsonc`，密码分别使用系统钥匙串、Android Keystore 或环境变量。契约见 [`runtime.md`](runtime.md)。
+  - mac/：菜单栏「立即同步」「同步设置…」、保存后自动同步、冲突时选择上传/下载；`houndctl sync` 支持强制方向与 JSON 输出。
+  - desktop/：`desktop/core` 提供路径解析、`QSaveFile` 原子写入、同步算法与 Qt Network WebDAV 客户端；`houndctl sync` 可用。
+  - android/：`:core` 提供 `ScheduleFileStore`、同步算法与 OkHttp WebDAV 客户端；App 使用应用私有目录与 Keystore 密码存储，提供同步设置与冲突选择。
+- `desktop/`：core 静态库、占位 GUI、`houndctl` CLI（`now` / `sync`）、CTest。
+- `android/`：`:core` 内核与数据层、Compose 占位页 + 同步入口。
 - `shared/web/`：Vite + TS 只读课表页，优先请求内嵌服务 `/api/schedule`，失败回退示例数据；支持 break 状态展示。
 
 [todo]：
 
-- [todo] mac/：WidgetKit 小组件、WebDAV 同步。
-- [todo] desktop/：GUI 编辑器、Bar、`--kiosk` 大屏模式、内嵌 Web 服务、WebDAV 同步；Linux X11/Wayland 置顶适配。
-- [todo] android/：编辑能力、Glance 小组件、WebDAV 同步。
+- [todo] mac/：WidgetKit 小组件、App Group 课表共享、App 图标。
+- [todo] desktop/：GUI 编辑器、Bar、`--kiosk` 大屏模式、内嵌 Web 服务、GUI 同步设置与系统凭据存储；Linux X11/Wayland 置顶适配；长期文件监听。
+- [todo] android/：课表展示/编辑能力、Glance 小组件、长期文件监听。
 - [todo] shared/web/：Qt 端内嵌服务对接（mac 端已可提供实时数据）。
-- [todo] 各端首次启动、监听、原子写入的运行时契约统一（见 `docs/runtime.md`）。
+- [todo] 各端首次启动与监听细节统一（见 `docs/runtime.md`）。
