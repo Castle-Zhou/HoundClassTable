@@ -68,6 +68,8 @@ final class AppModel: ObservableObject {
 
     /// 保存成功后调用；用于触发自动同步等副作用。
     var onDidSave: (() -> Void)?
+    /// 当前课/下一节或今日课程变化后调用；用于同步菜单栏项宽度。
+    var onLayoutChanged: (() -> Void)?
 
     private let fileStore: ScheduleFileStore
     /// 最近一次成功加载或保存时的文件文本，用于判断磁盘是否被外部修改。
@@ -180,6 +182,7 @@ final class AppModel: ObservableObject {
         if followsCurrentWeek {
             displayWeek = result.week
         }
+        onLayoutChanged?()
     }
 
     // MARK: - 时间表

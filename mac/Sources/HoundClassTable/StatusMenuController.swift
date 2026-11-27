@@ -47,6 +47,9 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         }
         menu.delegate = self
         statusItem.menu = menu
+        model.onLayoutChanged = { [weak self] in
+            self?.updateStatusItemLength()
+        }
 
         model.objectWillChange
             .receive(on: DispatchQueue.main)
@@ -89,9 +92,13 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
 
         // 状态栏按钮自身有一点内边距，额外留出少量余量。
         statusItem.length = min(max(60, width + 6), 190)
+        // 菜单宽度也在模型变化时同步，避免首次打开使用上一轮宽度。
+        menu.minimumWidth = preferredMenuWidth()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        // 打开菜单前再同步一次，避免状态项宽度停留在上一节课。
+        updateStatusItemLength()
         menu.removeAllItems()
         let width = preferredMenuWidth()
         menu.minimumWidth = width
