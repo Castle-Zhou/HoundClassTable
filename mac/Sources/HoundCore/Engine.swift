@@ -153,8 +153,9 @@ public struct NowResult: Codable, Equatable {
     }
 }
 
-/// 周次：w = floor((t 的日期 - semesterStart) / 7 天) + 1。
-/// t 早于 semesterStart 时一律按第 1 周处理（clamp 到 1）。
+/// 周次：第 1 周是包含 semesterStart 的那一周（周一起算），
+/// `w = floor((t 的日期 - 第1周周一) / 7 天) + 1`。
+/// t 早于第 1 周周一时一律按第 1 周处理（clamp 到 1）。
 public func weekNumber(at instant: ScheduleInstant, semesterStart: String) -> Int {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -167,7 +168,15 @@ public func weekNumber(at instant: ScheduleInstant, semesterStart: String) -> In
               year: instant.year, month: instant.month, day: instant.day)) else {
         return 1
     }
-    let days = calendar.dateComponents([.day], from: start, to: date).day ?? 0
+
+    // Calendar.weekday：1 = 周日，2 = 周一 … 7 = 周六。
+    let weekday = calendar.component(.weekday, from: start)
+    let offsetToMonday = (weekday + 5) % 7
+    guard let weekOneMonday = calendar.date(byAdding: .day, value: -offsetToMonday,
+                                            to: start) else {
+        return 1
+    }
+    let days = calendar.dateComponents([.day], from: weekOneMonday, to: date).day ?? 0
     return max(1, days / 7 + 1)
 }
 

@@ -39,13 +39,13 @@
 ```jsonc
 "meta": {
   "name": "高二（3）班 秋季课表",  // 课表名称，任意字符串
-  "semesterStart": "2025-09-01",  // 学期第一周周一的日期，"YYYY-MM-DD"
+  "semesterStart": "2025-09-01",  // 学期第一周内的一天，"YYYY-MM-DD"
   "defaultTimeLayout": "regular", // 默认使用的时间表 id，必须存在于 timeLayouts
 }
 ```
 
-- `semesterStart` 是周次计算的锚点：**第 1 周 = 包含 `semesterStart` 的那一周**（即 `semesterStart` 起每 7 天为一周）。
-- `semesterStart` 本身应当是周一；读取端不强制校验，直接以该日期为第 1 周第 1 天起算。
+- `semesterStart` 是周次计算的锚点：**第 1 周 = 包含 `semesterStart` 的那一周**。一周从周一开始，因此第 1 周周一是 `semesterStart` 所在周的周一。
+- `semesterStart` 本身不必是周一。读取端不强制校验，按它所在周对齐到周一后计算周次与日期列。
 - `defaultTimeLayout` 必填，且必须存在于 `timeLayouts` 中。调用方未显式选择时间表时，使用这一套。
 
 ### timeLayouts
@@ -197,8 +197,9 @@
 
 输入：一个带日期的本地时间 `t`（年月日 + 时分），以及可选的时间表选择。输出：周次 `w`、当前课 `current`、当前休息时段 `currentBreak`、下一课 `next`。
 
-1. **周次**：`w = floor((t 的日期 - semesterStart) / 7 天) + 1`。
-   - `t` 的日期早于 `semesterStart` 时，**一律按第 1 周处理**（clamp 到第 1 周，而不是视为非法）。这是各端必须统一的取舍。
+1. **周次**：先取 `semesterStart` 所在周的周一 `weekOneMonday`，再算 `w = floor((t 的日期 - weekOneMonday) / 7 天) + 1`。
+   - `semesterStart` 不必是周一；例如 `semesterStart` 是周二时，第 1 周从它前一天的周一开始。
+   - `t` 的日期早于 `weekOneMonday` 时，**一律按第 1 周处理**（clamp 到第 1 周，而不是视为非法）。这是各端必须统一的取舍。
 2. **星期**：由 `t` 的日期取星期，映射到 `grid` 的 key。
 3. **当天时间表**：先按第 1 步的周次 `w` 与第 2 步的星期，选出当天使用的时间表：
    - 调用方显式指定了 `layout` 时，直接使用 `timeLayouts[layout]`；

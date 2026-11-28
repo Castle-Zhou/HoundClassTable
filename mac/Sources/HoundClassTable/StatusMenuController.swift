@@ -160,11 +160,10 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
                                   action: #selector(openMainWindow),
                                   keyEquivalent: "")
             item.target = self
-            item.image = colorBar(block.subject?.color ?? "#8E8E93",
-                                  isCurrent: block.isCurrent)
+            item.image = colorMarker(block.subject?.color ?? "#8E8E93",
+                                     isCurrent: block.isCurrent)
 
-            // 原生勾选 + 加粗，明确区分正在上的课。
-            item.state = block.isCurrent ? .on : .off
+            // 当前课用三角形标记 + 加粗，不使用原生勾选，避免额外缩进。
             let baseFont = NSFont.menuFont(ofSize: 0)
             let font = block.isCurrent
                 ? NSFontManager.shared.convert(baseFont, toHaveTrait: .boldFontMask)
@@ -192,15 +191,36 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         return title
     }
 
-    /// 原生菜单项左侧的竖色条。
-    private func colorBar(_ hex: String, isCurrent: Bool) -> NSImage {
-        let size = NSSize(width: 4, height: 16)
+    /// 原生菜单项左侧的课程标记：普通课为竖色条，当前课为右向等边三角形。
+    /// 两者共用 16pt 宽画布并左对齐，菜单项的图片列宽度和文字起点不变。
+    private func colorMarker(_ hex: String, isCurrent: Bool) -> NSImage {
+        let size = NSSize(width: 16, height: 16)
         let image = NSImage(size: size)
         image.lockFocus()
         let color = NSColor(Color(hex: hex)).usingColorSpace(.sRGB) ?? .systemGray
-        (isCurrent ? color : color.withAlphaComponent(0.55)).setFill()
-        NSBezierPath(roundedRect: NSRect(origin: .zero, size: size),
-                     xRadius: 2, yRadius: 2).fill()
+
+        if isCurrent {
+            // 用“填充内三角 + 圆角描边”得到外缘边长 16、圆角半径 2 的三角形。
+            let radius: CGFloat = 2
+            let innerHeight = size.height - radius * 2
+            let innerWidth = innerHeight * sqrt(3) / 2
+            let triangle = NSBezierPath()
+            triangle.move(to: NSPoint(x: radius, y: radius))
+            triangle.line(to: NSPoint(x: radius, y: size.height - radius))
+            triangle.line(to: NSPoint(x: radius + innerWidth, y: size.height / 2))
+            triangle.close()
+            triangle.lineJoinStyle = .round
+            triangle.lineWidth = radius * 2
+
+            color.setFill()
+            color.setStroke()
+            triangle.fill()
+            triangle.stroke()
+        } else {
+            color.withAlphaComponent(0.55).setFill()
+            NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 4, height: 16),
+                         xRadius: 2, yRadius: 2).fill()
+        }
         image.unlockFocus()
         image.isTemplate = false
         return image

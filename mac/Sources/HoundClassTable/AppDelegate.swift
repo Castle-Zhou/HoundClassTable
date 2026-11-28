@@ -42,6 +42,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.syncController = syncController
         self.statusMenu = statusMenu
         webService.start()
+
+        // 开发/自动化验证入口：菜单栏项被系统隐藏时也能直接打开主窗口。
+        if ProcessInfo.processInfo.environment["HOUNDCLASSTABLE_SHOW_WINDOW"] == "1" {
+            mainWindow.show()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

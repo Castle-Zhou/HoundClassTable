@@ -12,7 +12,7 @@ export const DAY_KEYS: DayKey[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sa
 
 export interface ScheduleMeta {
   name: string;
-  /** 学期第一周周一，"YYYY-MM-DD"。 */
+  /** 学期第一周内的一天，"YYYY-MM-DD"。 */
   semesterStart: string;
   /** 默认时间表 id，必须存在于 timeLayouts。 */
   defaultTimeLayout: string;
@@ -316,16 +316,21 @@ export function ruleMatches(rule: Rule, w: number): boolean {
 }
 
 /**
- * 周次计算：w = floor((at 的日期 - semesterStart) / 7 天) + 1。
- * 早于 semesterStart 一律按第 1 周处理（clamp）。
+ * 周次计算：第 1 周是包含 semesterStart 的那一周（周一起算），
+ * w = floor((at 的日期 - 第1周周一) / 7 天) + 1。
+ * 早于第 1 周周一的一律按第 1 周处理（clamp）。
  */
 export function weekNumber(at: Date, semesterStart: string): number {
   const m = semesterStart.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) throw new Error(`schedule: 非法 semesterStart "${semesterStart}"`);
   // 用 UTC 刻度比较两个本地日期，避免 DST 造成的非整数天差
   const startUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  // getUTCDay()：周日 = 0，周一 = 1 … 周六 = 6。
+  const startDay = new Date(startUtc).getUTCDay();
+  const isoWeekday = startDay === 0 ? 7 : startDay;
+  const weekOneMondayUtc = startUtc - (isoWeekday - 1) * 86_400_000;
   const atUtc = Date.UTC(at.getFullYear(), at.getMonth(), at.getDate());
-  const days = Math.floor((atUtc - startUtc) / 86_400_000);
+  const days = Math.floor((atUtc - weekOneMondayUtc) / 86_400_000);
   return Math.max(1, Math.floor(days / 7) + 1);
 }
 

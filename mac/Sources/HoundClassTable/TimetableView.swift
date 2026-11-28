@@ -7,6 +7,7 @@ import SwiftUI
 /// 支持切换查看周次，点击格子编辑课程，点击星期标题编辑当天的时间表规则。
 struct TimetableView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var pager: WeekPager
 
     @State private var editingCell: CellEditContext?
     @State private var editingDayLayout: DayLayoutEditContext?
@@ -33,7 +34,7 @@ struct TimetableView: View {
                 saveErrorBanner(saveError)
             }
             nowBanner
-            grid
+            weekPagerView
         }
         .padding(16)
         .frame(minWidth: 900, minHeight: 560)
@@ -74,7 +75,7 @@ struct TimetableView: View {
 
             saveControls
 
-            if !model.followsCurrentWeek {
+            if model.displayWeek != model.currentWeek {
                 Button("回到本周") { model.backToCurrentWeek() }
                     .buttonStyle(.bordered)
             }
@@ -151,22 +152,24 @@ struct TimetableView: View {
     private var weekNavigator: some View {
         HStack(spacing: 4) {
             Button {
-                model.goToPreviousWeek()
+                pager.goToPreviousWeek()
             } label: {
                 Image(systemName: "chevron.left")
             }
-            .disabled(model.displayWeek <= 1)
+            .disabled(model.displayWeek <= 1 || pager.isAnimating || pager.isDragging)
 
             Text("第 \(model.displayWeek) 周")
                 .font(.headline.monospacedDigit())
                 .frame(minWidth: 76)
+                .contentTransition(.numericText())
+                .animation(.easeInOut(duration: 0.2), value: model.displayWeek)
 
             Button {
-                model.goToNextWeek()
+                pager.goToNextWeek()
             } label: {
                 Image(systemName: "chevron.right")
             }
-            .disabled(model.displayWeek >= model.maxWeek)
+            .disabled(model.displayWeek >= model.maxWeek || pager.isAnimating || pager.isDragging)
         }
         .buttonStyle(.bordered)
     }
@@ -279,7 +282,7 @@ struct TimetableView: View {
 
     /// 行集合 = 7 天实际使用的时间表中 class 时间点 id 的并集。
     /// 先按默认时间表的 class 顺序，未出现过的 id 再按天/时间顺序追加。
-    private var gridRows: [GridRow] {
+    private func gridRows(for week: Int) -> [GridRow] {
         guard let schedule = model.schedule else { return [] }
         var rows: [GridRow] = []
         var seen = Set<String>()
@@ -291,7 +294,7 @@ struct TimetableView: View {
         }
 
         for dayKey in Self.dayKeys {
-            guard let layout = model.dayLayout(for: dayKey, week: model.displayWeek) else { continue }
+            guard let layout = model.dayLayout(for: dayKey, week: week) else { continue }
             for entry in layout.entries where entry.type == .`class` {
                 guard seen.insert(entry.id).inserted else { continue }
                 rows.append(GridRow(id: entry.id, name: entry.name,
@@ -302,39 +305,82 @@ struct TimetableView: View {
         return rows
     }
 
-    private var grid: some View {
+    /// 三页轮播：左页是上一周、中间是当前周、右页是下一周。
+    /// 页面在同一竖直 ScrollView 里横向排列，横向位移由 WeekPager 驱动。
+    private var weekPagerView: some View {
         GeometryReader { geometry in
-            let availableWidth = max(0, geometry.size.width - Self.timeColumnWidth)
-            let dayWidth = max(Self.minimumDayWidth,
-                               (availableWidth / CGFloat(Self.dayKeys.count)).rounded(.down))
-            let contentWidth = Self.timeColumnWidth + dayWidth * CGFloat(Self.dayKeys.count)
+            let width = geometry.size.width
+            let current = model.displayWeek
+            let previous = current > 1 ? current - 1 : nil
+            let next = current < model.maxWeek ? current + 1 : nil
 
-            ScrollView([.horizontal, .vertical]) {
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        cornerCell
-                            .frame(width: Self.timeColumnWidth)
-                        ForEach(Array(Self.dayKeys.enumerated()), id: \.offset) { _, key in
-                            weekdayHeaderCell(key: key, label: weekdayLabel(for: key))
-                                .frame(width: dayWidth)
-                        }
-                    }
-                    .frame(height: Self.headerHeight)
-
-                    HStack(alignment: .top, spacing: 0) {
-                        timeColumn
-                            .frame(width: Self.timeColumnWidth)
-                        ForEach(Self.dayKeys, id: \.self) { dayKey in
-                            dayColumn(dayKey: dayKey)
-                                .frame(width: dayWidth)
-                        }
-                    }
+            ScrollView(.vertical) {
+                HStack(alignment: .top, spacing: 0) {
+                    weekPage(week: previous, width: width, placeholder: "已是第一周")
+                    weekPage(week: current, width: width, placeholder: nil)
+                    weekPage(week: next, width: width, placeholder: "已是最后一周")
                 }
-                .frame(width: contentWidth, alignment: .leading)
+                .frame(width: width * 3, alignment: .leading)
+                .offset(x: -width + pager.offset)
+            }
+            .onAppear { pager.updatePageWidth(width) }
+            .onChange(of: width) { _, newWidth in
+                pager.updatePageWidth(newWidth)
             }
         }
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
         .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func weekPage(week: Int?, width: CGFloat, placeholder: String?) -> some View {
+        Group {
+            if let week {
+                weekContent(week: week, width: width)
+            } else {
+                VStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Image(systemName: "calendar")
+                        .font(.title2)
+                        .foregroundStyle(.quaternary)
+                    Text(placeholder ?? "")
+                        .font(.callout)
+                        .foregroundStyle(.tertiary)
+                    Spacer(minLength: 0)
+                }
+                .frame(width: width, height: 320)
+            }
+        }
+        .frame(width: width, alignment: .topLeading)
+    }
+
+    private func weekContent(week: Int, width: CGFloat) -> some View {
+        let availableWidth = max(0, width - Self.timeColumnWidth)
+        let dayWidth = max(Self.minimumDayWidth,
+                           (availableWidth / CGFloat(Self.dayKeys.count)).rounded(.down))
+        let contentWidth = Self.timeColumnWidth + dayWidth * CGFloat(Self.dayKeys.count)
+        let rows = gridRows(for: week)
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                cornerCell
+                    .frame(width: Self.timeColumnWidth)
+                ForEach(Array(Self.dayKeys.enumerated()), id: \.offset) { _, key in
+                    weekdayHeaderCell(key: key, label: weekdayLabel(for: key), week: week)
+                        .frame(width: dayWidth)
+                }
+            }
+            .frame(height: Self.headerHeight)
+
+            HStack(alignment: .top, spacing: 0) {
+                timeColumn(rows: rows)
+                    .frame(width: Self.timeColumnWidth)
+                ForEach(Self.dayKeys, id: \.self) { dayKey in
+                    dayColumn(dayKey: dayKey, rows: rows, week: week)
+                        .frame(width: dayWidth)
+                }
+            }
+        }
+        .frame(width: contentWidth, alignment: .topLeading)
     }
 
     private var cornerCell: some View {
@@ -345,11 +391,11 @@ struct TimetableView: View {
             .overlay(alignment: .bottom) { horizontalDivider }
     }
 
-    private func weekdayHeaderCell(key: String, label: String) -> some View {
+    private func weekdayHeaderCell(key: String, label: String, week: Int) -> some View {
         // 只有显示的是当前周时，才把实际今天标出来。
-        let isCurrentWeek = model.displayWeek == model.now?.week
+        let isCurrentWeek = week == model.now?.week
         let isToday = isCurrentWeek && key == todayKey
-        let layoutId = model.layoutId(for: key, week: model.displayWeek)
+        let layoutId = model.layoutId(for: key, week: week)
         let layoutName = model.schedule?.timeLayouts[layoutId]?.name
         let isDefaultLayout = layoutId == model.schedule?.meta.defaultTimeLayout
 
@@ -365,7 +411,7 @@ struct TimetableView: View {
                         .background(.tint.opacity(0.18), in: Capsule())
                 }
             }
-            Text(dateLabel(for: key))
+            Text(dateLabel(for: key, week: week))
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.secondary)
             if let layoutName {
@@ -391,19 +437,19 @@ struct TimetableView: View {
         .overlay(alignment: .leading) { verticalDivider }
         .overlay(alignment: .bottom) { horizontalDivider }
         .contentShape(Rectangle())
-        .onTapGesture { openDayLayoutEditor(dayKey: key) }
+        .onTapGesture { openDayLayoutEditor(dayKey: key, week: week) }
         .help("点击编辑\(label)使用的时间表")
     }
 
-    /// 打开该星期的时间表规则编辑 sheet；当前显示周作为规则预览周。
-    private func openDayLayoutEditor(dayKey: String) {
+    /// 打开该星期的时间表规则编辑 sheet；页面所在周作为规则预览周。
+    private func openDayLayoutEditor(dayKey: String, week: Int) {
         guard model.schedule != nil else { return }
         NSApp.activate(ignoringOtherApps: true)
-        editingDayLayout = DayLayoutEditContext(dayKey: dayKey, week: model.displayWeek)
+        editingDayLayout = DayLayoutEditContext(dayKey: dayKey, week: week)
     }
 
-    /// 当前显示周中该星期对应的日期，格式 M/d。
-    private func dateLabel(for dayKey: String) -> String {
+    /// 指定周中该星期对应的日期，格式 M/d。
+    private func dateLabel(for dayKey: String, week: Int) -> String {
         guard let rawStart = model.schedule?.meta.semesterStart,
               let start = Self.semesterStartDate(from: rawStart),
               let index = Self.dayKeys.firstIndex(of: dayKey)
@@ -411,8 +457,15 @@ struct TimetableView: View {
 
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let offset = (model.displayWeek - 1) * 7 + index
-        guard let date = calendar.date(byAdding: .day, value: offset, to: start) else {
+        // 第 1 周是包含 semesterStart 的那一周，周一是日期列的起点。
+        let weekday = calendar.component(.weekday, from: start)
+        let offsetToMonday = (weekday + 5) % 7
+        guard let weekOneMonday = calendar.date(byAdding: .day, value: -offsetToMonday,
+                                                to: start) else {
+            return ""
+        }
+        let offset = (week - 1) * 7 + index
+        guard let date = calendar.date(byAdding: .day, value: offset, to: weekOneMonday) else {
             return ""
         }
         return Self.headerDateFormatter.string(from: date)
@@ -433,9 +486,9 @@ struct TimetableView: View {
         return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
-    private var timeColumn: some View {
+    private func timeColumn(rows: [GridRow]) -> some View {
         VStack(spacing: 0) {
-            ForEach(gridRows) { row in
+            ForEach(rows) { row in
                 timeCell(row)
             }
         }
@@ -455,16 +508,15 @@ struct TimetableView: View {
         .overlay(alignment: .bottom) { horizontalDivider }
     }
 
-    private func dayColumn(dayKey: String) -> some View {
+    private func dayColumn(dayKey: String, rows: [GridRow], week: Int) -> some View {
         VStack(spacing: 0) {
-            ForEach(gridRows) { row in
-                classCell(dayKey: dayKey, row: row)
+            ForEach(rows) { row in
+                classCell(dayKey: dayKey, row: row, week: week)
             }
         }
     }
 
-    private func classCell(dayKey: String, row: GridRow) -> some View {
-        let week = model.displayWeek
+    private func classCell(dayKey: String, row: GridRow, week: Int) -> some View {
         let slotEntry = model.timeEntry(slotId: row.id, dayKey: dayKey, week: week)
         let availableEntry = slotEntry?.type == .`class` ? slotEntry : nil
         let resolved = availableEntry == nil
@@ -492,10 +544,10 @@ struct TimetableView: View {
                                            topTrailingRadius: topRadius)
 
         let currentSlots: [String] = {
-            guard model.followsCurrentWeek, dayKey == todayKey,
-                  model.now?.week == model.displayWeek,
+            guard dayKey == todayKey,
+                  model.now?.week == week,
                   let current = model.now?.current else { return [] }
-            return model.blockSlots(for: current, dayKey: todayKey, week: model.displayWeek)
+            return model.blockSlots(for: current, dayKey: todayKey, week: week)
         }()
         let isCurrent = currentSlots.contains(row.id)
         // 当前课：整块填充科目色（与左侧竖条一致），用对比色文字；其余课程保持浅底 + 竖条。

@@ -92,7 +92,7 @@ data class Schedule(
         )
     }
 
-    /** meta.semesterStart 解析为日期，第 1 周第 1 天。 */
+    /** meta.semesterStart 解析为日期，第 1 周内的一天。 */
     val semesterStart: LocalDate get() = LocalDate.parse(meta.semesterStart)
 
     companion object {
@@ -115,7 +115,7 @@ data class Schedule(
 @Serializable
 data class Meta(
     val name: String,
-    /** "YYYY-MM-DD"，学期第一周周一的日期。 */
+    /** "YYYY-MM-DD"，学期第一周内的一天（不必是周一）。 */
     val semesterStart: String,
     /** 默认使用的时间表 id，必须存在于 timeLayouts。 */
     val defaultTimeLayout: String,
@@ -311,13 +311,15 @@ data class BreakEntry(
 private val HH_MM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 /**
- * 周次：第 1 周 = 包含 semesterStart 的那一周（每 7 天一周）。
- * 早于 semesterStart 一律按第 1 周处理。
+ * 周次：第 1 周 = 包含 semesterStart 的那一周（周一起算），
+ * `w = floor((at - 第1周周一) / 7 天) + 1`。
+ * 早于第 1 周周一的一律按第 1 周处理。
  */
 fun weekNumber(at: LocalDate, semesterStart: LocalDate): Int {
-    val days = ChronoUnit.DAYS.between(semesterStart, at)
-    if (days < 0) return 1
-    return (days / 7).toInt() + 1
+    // DayOfWeek.value：周一 = 1 … 周日 = 7。
+    val weekOneMonday = semesterStart.minusDays((semesterStart.dayOfWeek.value - 1).toLong())
+    val days = ChronoUnit.DAYS.between(weekOneMonday, at)
+    return maxOf(1, (days / 7).toInt() + 1)
 }
 
 private val DAY_KEYS = arrayOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")

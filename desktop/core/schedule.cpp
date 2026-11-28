@@ -446,10 +446,10 @@ bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error)
 
 int weekNumber(const QDateTime &at, const QDate &semesterStart)
 {
-    const qint64 days = semesterStart.daysTo(at.date());
-    if (days < 0)
-        return 1;
-    return static_cast<int>(days / 7) + 1;
+    // 第 1 周是包含 semesterStart 的那一周，周一是该周起点。
+    const QDate weekOneMonday = semesterStart.addDays(-(semesterStart.dayOfWeek() - 1));
+    const qint64 days = weekOneMonday.daysTo(at.date());
+    return qMax(1, static_cast<int>(days / 7) + 1);
 }
 
 QString layoutIdFor(const Schedule &schedule, const QString &dayKey, int week)

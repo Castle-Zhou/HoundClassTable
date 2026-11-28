@@ -232,13 +232,13 @@ final class AppModel: ObservableObject {
     }
 
     func goToPreviousWeek() {
-        followsCurrentWeek = false
         displayWeek = max(1, displayWeek - 1)
+        followsCurrentWeek = displayWeek == currentWeek
     }
 
     func goToNextWeek() {
-        followsCurrentWeek = false
         displayWeek = min(maxWeek, displayWeek + 1)
+        followsCurrentWeek = displayWeek == currentWeek
     }
 
     func backToCurrentWeek() {

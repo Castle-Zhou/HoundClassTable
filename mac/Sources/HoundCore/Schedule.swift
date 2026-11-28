@@ -57,7 +57,7 @@ public struct Schedule: Codable, Equatable {
 
     public struct Meta: Codable, Equatable {
         public var name: String
-        /// "YYYY-MM-DD"，第 1 周第 1 天。
+        /// "YYYY-MM-DD"，学期第一周内的一天（不必是周一）。
         public var semesterStart: String
         /// 默认时间表 id，必须存在于 timeLayouts。
         public var defaultTimeLayout: String

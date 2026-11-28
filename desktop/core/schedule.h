@@ -56,7 +56,7 @@ struct DayLayoutRule {
 struct Schedule {
     int formatVersion = 0;
     QString name;
-    QDate semesterStart;
+    QDate semesterStart; // 第 1 周内的一天，不必是周一
     QString defaultTimeLayout;
     QHash<QString, TimeLayout> timeLayouts;
     // 星期 key（"mon".."sun"）-> 按顺序匹配的按日时间表规则；未配置的星期不存在
@@ -99,7 +99,8 @@ bool parseSchedule(const QString &jsoncText, Schedule &out, QString *error = nul
 // 解析 "1-8,10" 形式的 weeks 表达式为闭区间列表。失败返回 false。
 bool parseWeeks(const QString &expr, QVector<QPair<int, int>> &out);
 
-// 周次：semesterStart 起每 7 天一周；at 早于学期开始一律按第 1 周。
+// 周次：第 1 周是包含 semesterStart 的那一周（周一起算）；
+// at 早于第 1 周周一的一律按第 1 周。
 int weekNumber(const QDateTime &at, const QDate &semesterStart);
 
 // 当天使用的时间表 id：按 dayLayouts[dayKey] 数组顺序取第一条命中 week 的规则，
