@@ -37,6 +37,7 @@ import com.houndclasstable.core.Schedule
 import com.houndclasstable.core.layoutIdFor
 import com.houndclasstable.core.maxSpan
 import com.houndclasstable.core.parseWeeks
+import com.houndclasstable.core.resolveEntry
 
 private data class RuleDraft(
     val weeks: String,
@@ -67,6 +68,8 @@ fun CellEditorSheet(
     val slotName = schedule.timeLayouts[layoutId]?.entries
         ?.firstOrNull { it.id == slotId }?.name ?: slotId
     val spanLimit = maxSpan(schedule, layoutId, slotId).coerceAtLeast(1)
+    val resolved = resolveEntry(schedule, dayKey, slotId, week, layoutId)
+    val resolvedSubject = resolved?.let { schedule.subjects[it.subject] }
 
     var drafts by remember(schedule, dayKey, slotId) {
         mutableStateOf(
@@ -94,6 +97,33 @@ fun CellEditorSheet(
                 fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text("第 $week 周预览；规则可覆盖多个周次。",
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            if (resolved != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                ) {
+                    Column(Modifier.padding(10.dp)) {
+                        Text(
+                            resolvedSubject?.name ?: resolved.subject,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        val meta = listOfNotNull(
+                            resolved.location?.takeIf { it.isNotBlank() },
+                            resolvedSubject?.teacher?.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
+                        if (meta.isNotBlank()) {
+                            Text(
+                                meta,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
 
             if (drafts.isEmpty()) {
                 Text(

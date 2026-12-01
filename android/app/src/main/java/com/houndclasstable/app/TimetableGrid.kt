@@ -1,8 +1,8 @@
 package com.houndclasstable.app
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -26,7 +27,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -44,7 +50,8 @@ import com.houndclasstable.core.resolveEntry
 private val TimeColumnWidth: Dp = 50.dp
 private val MinDayColumnWidth: Dp = 40.dp
 private val HeaderHeight: Dp = 64.dp
-private val RowHeight: Dp = 82.dp
+private val WideRowHeight: Dp = 82.dp
+private val CompactRowHeight: Dp = 76.dp
 
 private data class GridRow(
     val id: String,
@@ -87,7 +94,6 @@ fun TimetableGrid(
     modifier: Modifier = Modifier,
 ) {
     val rows = remember(schedule, week) { gridRows(schedule, week) }
-    val horizontal = rememberScrollState()
     val vertical = rememberScrollState()
     val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
 
@@ -97,6 +103,7 @@ fun TimetableGrid(
         val rawDayWidth = available / 7f
         val dayWidth = if (rawDayWidth < MinDayColumnWidth) MinDayColumnWidth else rawDayWidth
         val compact = dayWidth < 72.dp
+        val rowHeight = if (compact) CompactRowHeight else WideRowHeight
 
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -104,9 +111,7 @@ fun TimetableGrid(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f),
         ) {
             Column(
-                modifier = Modifier
-                    .horizontalScroll(horizontal)
-                    .verticalScroll(vertical),
+                modifier = Modifier.verticalScroll(vertical),
             ) {
                 Row(Modifier.height(HeaderHeight)) {
                     Box(
@@ -136,7 +141,7 @@ fun TimetableGrid(
                 )
 
                 rows.forEach { row ->
-                    Row(Modifier.height(RowHeight)) {
+                    Row(Modifier.height(rowHeight)) {
                         TimeCell(row, dividerColor)
                         DAY_KEYS.forEach { dayKey ->
                             DayCell(
@@ -194,7 +199,7 @@ private fun DayHeaderCell(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 weekdayLabel(dayKey),
-                fontSize = if (compact) 11.sp else 13.sp,
+                fontSize = if (compact) 12.sp else 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
             )
@@ -210,7 +215,7 @@ private fun DayHeaderCell(
         }
         Text(
             dateLabel(schedule.meta.semesterStart, week, index),
-            fontSize = if (compact) 9.sp else 11.sp,
+            fontSize = if (compact) 10.sp else 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
@@ -218,7 +223,7 @@ private fun DayHeaderCell(
         if (!isDefault && layoutName != null) {
             Text(
                 if (compact) layoutName.take(2) else layoutName,
-                fontSize = 8.sp,
+                fontSize = if (compact) 9.sp else 10.sp,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -249,8 +254,8 @@ private fun TimeCell(row: GridRow, dividerColor: Color) {
             verticalArrangement = Arrangement.Center,
         ) {
             Text(row.name, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(row.start, fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(row.end, fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(row.start, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(row.end, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Box(
             Modifier
@@ -301,6 +306,11 @@ private fun DayCell(
     val subject = resolved?.let { schedule.subjects[it.subject] }
     val location = resolved?.location
     val teacher = subject?.teacher
+    // 网格里优先用简称，和菜单栏一致；没有简称时回退到全称。
+    val title = subject?.shortName?.takeIf { it.isNotBlank() }
+        ?: subject?.name
+        ?: resolved?.subject
+        ?: row.id
 
     val shape = RoundedCornerShape(
         topStart = if (isStart) 8.dp else 0.dp,
@@ -353,37 +363,43 @@ private fun DayCell(
                             .padding(
                                 start = if (compact) 4.dp else 8.dp,
                                 end = 2.dp,
-                                top = 3.dp,
-                                bottom = 2.dp,
+                                top = 1.dp,
+                                bottom = 1.dp,
                             ),
                     ) {
                         Text(
-                            subject?.name ?: resolved.subject,
-                            fontSize = if (compact) 10.sp else 12.sp,
+                            title,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = foreground,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (!compact) {
-                            if (!location.isNullOrBlank()) {
+                        if (!location.isNullOrBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                LocationPin(
+                                    color = secondary,
+                                    size = if (compact) 10.dp else 9.dp,
+                                )
+                                Spacer(Modifier.width(2.dp))
                                 Text(
-                                    location,
-                                    fontSize = 9.sp,
+                                    if (compact) compactLocation(location) else location,
+                                    modifier = Modifier.weight(1f),
+                                    fontSize = if (compact) 10.sp else 9.sp,
                                     color = secondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            if (!teacher.isNullOrBlank()) {
-                                Text(
-                                    teacher,
-                                    fontSize = 9.sp,
-                                    color = secondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                        }
+                        if (!teacher.isNullOrBlank()) {
+                            Text(
+                                teacher,
+                                fontSize = if (compact) 10.sp else 9.sp,
+                                color = secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -408,5 +424,34 @@ private fun DayCell(
                 color = secondary,
             )
         }
+    }
+}
+
+
+private fun compactLocation(value: String): String =
+    Regex("[A-Za-z0-9-]+$").find(value)?.value ?: value
+
+@Composable
+private fun LocationPin(color: Color, size: Dp = 10.dp) {
+    Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = 1.2.dp.toPx()
+        val pin = Path().apply {
+            moveTo(w * 0.5f, h * 0.96f)
+            cubicTo(w * 0.08f, h * 0.56f, w * 0.08f, h * 0.06f, w * 0.5f, h * 0.06f)
+            cubicTo(w * 0.92f, h * 0.06f, w * 0.92f, h * 0.56f, w * 0.5f, h * 0.96f)
+            close()
+        }
+        drawPath(
+            path = pin,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawCircle(
+            color = color,
+            radius = w * 0.13f,
+            center = Offset(w * 0.5f, h * 0.36f),
+        )
     }
 }

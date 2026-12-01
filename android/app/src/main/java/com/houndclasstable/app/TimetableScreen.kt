@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -32,6 +34,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +49,7 @@ import com.houndclasstable.core.Evaluation
 import com.houndclasstable.core.blockSlots
 import com.houndclasstable.core.Schedule
 import java.time.OffsetDateTime
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private data class CellTarget(val dayKey: String, val slotId: String)
 
@@ -79,6 +84,12 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
     LaunchedEffect(state.syncError) {
         val message = state.syncError ?: return@LaunchedEffect
         snackbar.showSnackbar(message)
+    }
+    LaunchedEffect(state.syncStatus) {
+        val status = state.syncStatus ?: return@LaunchedEffect
+        if (status in setOf("已是最新", "已上传", "已下载远端课表")) {
+            snackbar.showSnackbar(status)
+        }
     }
 
     Scaffold(
@@ -151,12 +162,9 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
                 }
                 NowBanner(schedule, state.evaluation)
                 Spacer(Modifier.padding(3.dp))
-                TimetableGrid(
-                    schedule = schedule,
-                    week = state.displayWeek,
-                    currentWeek = state.currentWeek,
-                    todayKey = state.todayKey,
-                    evaluation = state.evaluation,
+                WeekPagerContent(
+                    state = state,
+                    viewModel = viewModel,
                     onCellClick = { dayKey, slotId -> cellTarget = CellTarget(dayKey, slotId) },
                     onHeaderClick = { dayLayoutKey = it },
                     modifier = Modifier
@@ -284,36 +292,83 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
 
 @Composable
 private fun WeekNavigator(state: ScheduleUiState, viewModel: ScheduleViewModel) {
-    Row(
+    // 周次导航固定在屏幕中线；右侧按钮和左侧同步状态不参与居中计算。
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        TextButton(
-            onClick = viewModel::goToPreviousWeek,
-            enabled = state.displayWeek > 1,
-        ) { Text("<") }
-        Text(
-            "第 ${state.displayWeek} 周",
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.width(80.dp),
-        )
-        TextButton(
-            onClick = viewModel::goToNextWeek,
-            enabled = state.displayWeek < state.maxWeek,
-        ) { Text(">") }
+        Row(
+            modifier = Modifier.align(Alignment.Center),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                onClick = viewModel::goToPreviousWeek,
+                enabled = state.displayWeek > 1,
+            ) { Text("<") }
+            Text(
+                "第 ${state.displayWeek} 周",
+                fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.width(88.dp),
+            )
+            TextButton(
+                onClick = viewModel::goToNextWeek,
+                enabled = state.displayWeek < state.maxWeek,
+            ) { Text(">") }
+        }
         if (state.displayWeek != state.currentWeek) {
-            Spacer(Modifier.width(4.dp))
-            TextButton(onClick = viewModel::backToCurrentWeek) { Text("回到本周") }
+            TextButton(
+                onClick = viewModel::backToCurrentWeek,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            ) { Text("回到本周") }
         }
-        Spacer(Modifier.weight(1f))
-        if (state.syncing) {
-            CircularProgressIndicator(Modifier.width(18.dp), strokeWidth = 2.dp)
-        } else if (state.syncStatus != null) {
-            Text(state.syncStatus!!, fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun WeekPagerContent(
+    state: ScheduleUiState,
+    viewModel: ScheduleViewModel,
+    onCellClick: (String, String) -> Unit,
+    onHeaderClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val schedule = state.schedule ?: return
+    val maxWeek by rememberUpdatedState(state.maxWeek.coerceAtLeast(1))
+    val pagerState = rememberPagerState(
+        initialPage = (state.displayWeek - 1).coerceIn(0, maxWeek - 1),
+        pageCount = { maxWeek },
+    )
+
+    LaunchedEffect(state.displayWeek) {
+        val target = (state.displayWeek - 1).coerceIn(0, pagerState.pageCount - 1)
+        if (pagerState.currentPage != target) {
+            pagerState.animateScrollToPage(target)
         }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page -> viewModel.selectWeek(page + 1) }
+    }
+
+    HorizontalPager(
+        state = pagerState,
+        modifier = modifier,
+        beyondViewportPageCount = 1,
+    ) { page ->
+        TimetableGrid(
+            schedule = schedule,
+            week = page + 1,
+            currentWeek = state.currentWeek,
+            todayKey = state.todayKey,
+            evaluation = state.evaluation,
+            onCellClick = onCellClick,
+            onHeaderClick = onHeaderClick,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
