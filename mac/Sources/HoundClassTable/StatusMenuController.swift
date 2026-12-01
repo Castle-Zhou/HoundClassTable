@@ -200,14 +200,17 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         let color = NSColor(Color(hex: hex)).usingColorSpace(.sRGB) ?? .systemGray
 
         if isCurrent {
-            // 用“填充内三角 + 圆角描边”得到外缘边长 16、圆角半径 2 的三角形。
-            let radius: CGFloat = 2
-            let innerHeight = size.height - radius * 2
+            // 实心三角形占 10pt 高，在 16pt 画布里垂直居中留出视觉内边距；
+            // 用“填充内三角 + 圆角描边”得到圆角半径 1.5 的外形。
+            let height: CGFloat = 10
+            let radius: CGFloat = 1.5
+            let originY = (size.height - height) / 2
+            let innerHeight = height - radius * 2
             let innerWidth = innerHeight * sqrt(3) / 2
             let triangle = NSBezierPath()
-            triangle.move(to: NSPoint(x: radius, y: radius))
-            triangle.line(to: NSPoint(x: radius, y: size.height - radius))
-            triangle.line(to: NSPoint(x: radius + innerWidth, y: size.height / 2))
+            triangle.move(to: NSPoint(x: radius, y: originY + radius))
+            triangle.line(to: NSPoint(x: radius, y: originY + height - radius))
+            triangle.line(to: NSPoint(x: radius + innerWidth, y: originY + height / 2))
             triangle.close()
             triangle.lineJoinStyle = .round
             triangle.lineWidth = radius * 2
