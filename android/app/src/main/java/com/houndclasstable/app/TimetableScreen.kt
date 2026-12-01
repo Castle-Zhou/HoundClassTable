@@ -1,0 +1,386 @@
+package com.houndclasstable.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.houndclasstable.core.Evaluation
+import com.houndclasstable.core.blockSlots
+import com.houndclasstable.core.Schedule
+import java.time.OffsetDateTime
+
+private data class CellTarget(val dayKey: String, val slotId: String)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TimetableScreen(viewModel: ScheduleViewModel) {
+    val state by viewModel.state.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    var menuOpen by remember { mutableStateOf(false) }
+    var cellTarget by remember { mutableStateOf<CellTarget?>(null) }
+    var dayLayoutKey by remember { mutableStateOf<String?>(null) }
+    var showSubjects by remember { mutableStateOf(false) }
+    var showTimeLayouts by remember { mutableStateOf(false) }
+    var showSync by remember { mutableStateOf(false) }
+    var confirmReload by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.reloadIfClean()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(state.saveError) {
+        val message = state.saveError ?: return@LaunchedEffect
+        snackbar.showSnackbar(message)
+        viewModel.clearSaveError()
+    }
+    LaunchedEffect(state.syncError) {
+        val message = state.syncError ?: return@LaunchedEffect
+        snackbar.showSnackbar(message)
+    }
+
+    Scaffold(
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            state.schedule?.meta?.name ?: "HoundClassTable",
+                            maxLines = 1,
+                        )
+                    },
+                    actions = {
+                        if (state.isDirty) {
+                            Text("未保存", fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(end = 4.dp))
+                        }
+                        TextButton(
+                            onClick = { viewModel.save() },
+                            enabled = state.isDirty && !state.saving,
+                        ) { Text("保存") }
+                        Box {
+                            TextButton(onClick = { menuOpen = true }) { Text("更多") }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(text = { Text("科目") }, onClick = {
+                                    menuOpen = false; showSubjects = true
+                                })
+                                DropdownMenuItem(text = { Text("时间表") }, onClick = {
+                                    menuOpen = false; showTimeLayouts = true
+                                })
+                                DropdownMenuItem(text = { Text("立即同步") }, onClick = {
+                                    menuOpen = false; viewModel.syncNow()
+                                })
+                                DropdownMenuItem(text = { Text("同步设置") }, onClick = {
+                                    menuOpen = false; viewModel.loadSyncSettings(); showSync = true
+                                })
+                                DropdownMenuItem(text = { Text("重新加载") }, onClick = {
+                                    menuOpen = false
+                                    if (state.isDirty) confirmReload = true else viewModel.reload()
+                                })
+                            }
+                        }
+                    },
+                )
+                WeekNavigator(state, viewModel)
+            }
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .fillMaxSize(),
+        ) {
+            val schedule = state.schedule
+            if (schedule == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(state.loadError ?: "课表加载中…")
+                        Spacer(Modifier.padding(4.dp))
+                        TextButton(onClick = viewModel::reload) { Text("重新加载") }
+                    }
+                }
+            } else {
+                if (state.loadError != null) {
+                    Text(state.loadError!!, color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
+                }
+                NowBanner(schedule, state.evaluation)
+                Spacer(Modifier.padding(3.dp))
+                TimetableGrid(
+                    schedule = schedule,
+                    week = state.displayWeek,
+                    currentWeek = state.currentWeek,
+                    todayKey = state.todayKey,
+                    evaluation = state.evaluation,
+                    onCellClick = { dayKey, slotId -> cellTarget = CellTarget(dayKey, slotId) },
+                    onHeaderClick = { dayLayoutKey = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                )
+            }
+        }
+    }
+
+    cellTarget?.let { target ->
+        val schedule = state.schedule
+        if (schedule != null) {
+            CellEditorSheet(
+                schedule = schedule,
+                dayKey = target.dayKey,
+                slotId = target.slotId,
+                week = state.displayWeek,
+                onDismiss = { cellTarget = null },
+                onApply = { rules ->
+                    viewModel.setRules(target.dayKey, target.slotId, rules)
+                },
+            )
+        }
+    }
+
+    dayLayoutKey?.let { dayKey ->
+        val schedule = state.schedule
+        if (schedule != null) {
+            DayLayoutEditorSheet(
+                schedule = schedule,
+                dayKey = dayKey,
+                week = state.displayWeek,
+                onDismiss = { dayLayoutKey = null },
+                onApply = { rules -> viewModel.replaceDayLayouts(dayKey, rules) },
+            )
+        }
+    }
+
+    if (showSubjects) {
+        state.schedule?.let { schedule ->
+            SubjectManagerSheet(
+                schedule = schedule,
+                onDismiss = { showSubjects = false },
+                onSave = { id, subject -> viewModel.upsertSubject(id, subject) },
+                onDelete = { id -> viewModel.deleteSubject(id) },
+            )
+        }
+    }
+
+    if (showTimeLayouts) {
+        state.schedule?.let { schedule ->
+            TimeLayoutEditorSheet(
+                schedule = schedule,
+                onDismiss = { showTimeLayouts = false },
+                onApply = { layouts, defaultId ->
+                    viewModel.replaceTimeLayouts(layouts, defaultId)
+                },
+            )
+        }
+    }
+
+    if (showSync) {
+        SyncSettingsSheet(
+            settings = state.syncSettings,
+            password = state.syncPassword,
+            syncing = state.syncing,
+            status = state.syncStatus,
+            syncError = state.syncError,
+            onDismiss = { showSync = false },
+            onSave = viewModel::saveSyncSettings,
+            onSync = { force -> viewModel.syncNow(force) },
+        )
+    }
+
+    if (confirmReload) {
+        AlertDialog(
+            onDismissRequest = { confirmReload = false },
+            title = { Text("重新加载课表") },
+            text = { Text("当前有未保存的修改，重新加载会丢弃这些修改。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReload = false
+                    viewModel.reload()
+                }) { Text("丢弃并重新加载") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReload = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (state.pendingSaveConflict) {
+        AlertDialog(
+            onDismissRequest = viewModel::cancelSaveConflict,
+            title = { Text("文件已在磁盘上修改") },
+            text = { Text("保存前检测到课表文件被其他程序修改。覆盖保存会丢弃磁盘上的改动；重新加载会丢弃当前修改。") },
+            confirmButton = {
+                TextButton(onClick = viewModel::forceSave) { Text("覆盖保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::reload) { Text("重新加载") }
+            },
+        )
+    }
+
+    if (state.syncConflict) {
+        AlertDialog(
+            onDismissRequest = viewModel::clearSyncConflict,
+            title = { Text("同步冲突") },
+            text = { Text("本地与远端都相对上次同步发生了修改。选择保留哪一边。") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.resolveSyncConflict(uploadLocal = true) }) {
+                    Text("上传本地")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.resolveSyncConflict(uploadLocal = false) }) {
+                    Text("下载远端")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun WeekNavigator(state: ScheduleUiState, viewModel: ScheduleViewModel) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(
+            onClick = viewModel::goToPreviousWeek,
+            enabled = state.displayWeek > 1,
+        ) { Text("<") }
+        Text(
+            "第 ${state.displayWeek} 周",
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(80.dp),
+        )
+        TextButton(
+            onClick = viewModel::goToNextWeek,
+            enabled = state.displayWeek < state.maxWeek,
+        ) { Text(">") }
+        if (state.displayWeek != state.currentWeek) {
+            Spacer(Modifier.width(4.dp))
+            TextButton(onClick = viewModel::backToCurrentWeek) { Text("回到本周") }
+        }
+        Spacer(Modifier.weight(1f))
+        if (state.syncing) {
+            CircularProgressIndicator(Modifier.width(18.dp), strokeWidth = 2.dp)
+        } else if (state.syncStatus != null) {
+            Text(state.syncStatus!!, fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun NowBanner(schedule: Schedule, evaluation: Evaluation?) {
+    if (evaluation == null) return
+    val current = evaluation.current
+    val currentBreak = evaluation.currentBreak
+    val next = evaluation.next
+    val nowMinute = OffsetDateTime.now().let { it.hour * 60 + it.minute }
+    val dayKey = DAY_KEYS.getOrElse(java.time.LocalDate.now().dayOfWeek.value - 1) { "mon" }
+    val layout = com.houndclasstable.core.dayLayout(schedule, dayKey, evaluation.week)
+
+    val (title, detail, color) = when {
+        current != null -> {
+            val subject = schedule.subjects[current.subject]
+            val blockIds = blockSlots(schedule, current, dayKey, evaluation.week)
+            val endEntry = layout?.entries?.firstOrNull { it.id == blockIds.lastOrNull() }
+            val end = endEntry?.end ?: ""
+            val remaining = (endEntry?.endTime?.let {
+                it.hour * 60 + it.minute - nowMinute
+            } ?: 0).coerceAtLeast(0)
+            Triple(
+                "正在上 · ${current.slotName}",
+                "${subject?.name ?: current.subject} · $remaining 分钟后结束（$end）",
+                parseSubjectColor(subject?.color),
+            )
+        }
+        currentBreak != null -> Triple(
+            currentBreak.name,
+            "至 ${currentBreak.end}",
+            MaterialTheme.colorScheme.outline,
+        )
+        next != null -> {
+            val subject = schedule.subjects[next.subject]
+            val entry = layout?.entries?.firstOrNull { it.id == next.slot }
+            Triple(
+                "下一节 · ${next.slotName}",
+                "${subject?.name ?: next.subject} · ${entry?.start ?: ""} 开始",
+                parseSubjectColor(subject?.color),
+            )
+        }
+        else -> Triple("今天没有课了", "可以安排自己的时间", MaterialTheme.colorScheme.outline)
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .width(9.dp)
+                    .background(color, CircleShape),
+            )
+            Column {
+                Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(detail, fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+

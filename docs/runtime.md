@@ -38,7 +38,7 @@ macOS App、`houndctl`、桌面端 `houndctl` 与 Android App 都实现 2、3 �
 
 - macOS App：同时监听课表文件本身与所在目录，文件写入、原子替换、删除、重命名都会触发重新加载；事件经 150ms 防抖，替换过程中短暂不可读时重试；每 30 秒刷新当前课/下一课。
 - Desktop：路径解析与原子写入在 `desktop/core`；GUI 仍是占位实现，尚未接入长期文件监听。
-- Android：由 App 层在启动时读取文件；暂不提供长期文件监听，WebDAV 下载后显式重新加载。
+- Android：由 App 层在启动与回到前台时读取文件；暂不提供长期文件监听，WebDAV 下载后显式重新加载。
 
 ## 写入
 

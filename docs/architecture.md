@@ -152,13 +152,13 @@ Kotlin：
   - desktop/：`desktop/core` 提供路径解析、`QSaveFile` 原子写入、同步算法与 Qt Network WebDAV 客户端；`houndctl sync` 可用。
   - android/：`:core` 提供 `ScheduleFileStore`、同步算法与 OkHttp WebDAV 客户端；App 使用应用私有目录与 Keystore 密码存储，提供同步设置与冲突选择。
 - `desktop/`：core 静态库、占位 GUI、`houndctl` CLI（`now` / `sync`）、CTest。
-- `android/`：`:core` 内核与数据层、Compose 占位页 + 同步入口。
+- `android/`：`:core` 内核、序列化/编辑 API、`ScheduleFileStore` 与 WebDAV 同步；Compose 周课表网格（周次切换、当前课高亮、连堂/多作息）、格子规则编辑、科目管理、时间表编辑、按星期时间表规则、保存冲突处理与同步设置。
 - `shared/web/`：Vite + TS 只读课表页，优先请求内嵌服务 `/api/schedule`，失败回退示例数据；支持 break 状态展示。
 
 [todo]：
 
 - [todo] mac/：WidgetKit 小组件、App Group 课表共享、App 图标。
 - [todo] desktop/：GUI 编辑器、Bar、`--kiosk` 大屏模式、内嵌 Web 服务、GUI 同步设置与系统凭据存储；Linux X11/Wayland 置顶适配；长期文件监听。
-- [todo] android/：课表展示/编辑能力、Glance 小组件、长期文件监听。
+- [todo] android/：Glance 小组件、快速排课、长期文件监听、课表导出。
 - [todo] shared/web/：Qt 端内嵌服务对接（mac 端已可提供实时数据）。
 - [todo] 各端首次启动与监听细节统一（见 `docs/runtime.md`）。

@@ -232,6 +232,7 @@ data class Rule(
 ) {
     init {
         require(span >= 1) { "规则的 span 必须 >= 1: $span" }
+        parseWeeks(weeks)
     }
 
     /** 周次区间列表（闭区间）。 */

@@ -6,7 +6,8 @@
     <application
         android:label="HoundClassTable"
         android:theme="@style/Theme.HoundClassTable"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".MainActivity"
