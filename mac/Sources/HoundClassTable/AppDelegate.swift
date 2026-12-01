@@ -21,6 +21,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // accessory：无 Dock 图标、不进入 Cmd+Tab，但可以显示普通窗口。
         NSApp.setActivationPolicy(.accessory)
+
+        // 开发/自动化验证入口：不修改系统外观也能检查深色/浅色界面。
+        switch ProcessInfo.processInfo.environment["HOUNDCLASSTABLE_APPEARANCE"]?.lowercased() {
+        case "dark":
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light":
+            NSApp.appearance = NSAppearance(named: .aqua)
+        default:
+            break
+        }
+
         installMainMenu()
     }
 

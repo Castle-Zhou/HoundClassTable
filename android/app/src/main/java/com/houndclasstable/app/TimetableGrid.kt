@@ -3,6 +3,7 @@ package com.houndclasstable.app
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -301,6 +302,7 @@ private fun DayCell(
         currentLesson != null &&
         blockSlots(schedule, currentLesson, dayKey, week, layoutId).contains(row.id)
 
+    val darkTheme = isSystemInDarkTheme()
     val tint = resolved?.let { parseSubjectColor(schedule.subjects[it.subject]?.color) }
         ?: Color.Transparent
     val subject = resolved?.let { schedule.subjects[it.subject] }
@@ -321,7 +323,7 @@ private fun DayCell(
     val background = when {
         resolved == null -> MaterialTheme.colorScheme.surface.copy(alpha = 0.42f)
         isCurrent -> tint
-        else -> tint.copy(alpha = 0.16f)
+        else -> tint.copy(alpha = if (darkTheme) 0.24f else 0.16f)
     }
     val foreground = if (isCurrent) contrastingTextColor(tint)
     else MaterialTheme.colorScheme.onSurface

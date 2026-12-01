@@ -152,8 +152,9 @@ Kotlin：
   - desktop/：`desktop/core` 提供路径解析、`QSaveFile` 原子写入、同步算法与 Qt Network WebDAV 客户端；`houndctl sync` 可用。
   - android/：`:core` 提供 `ScheduleFileStore`、同步算法与 OkHttp WebDAV 客户端；App 使用应用私有目录与 Keystore 密码存储，提供同步设置与冲突选择。
 - `desktop/`：core 静态库、占位 GUI、`houndctl` CLI（`now` / `sync`）、CTest。
-- `android/`：`:core` 内核、序列化/编辑 API、`ScheduleFileStore` 与 WebDAV 同步；Compose 周课表网格（周次切换、当前课高亮、连堂/多作息）、查看/编辑模式、只读课程详情、格子规则编辑、科目管理、时间表编辑、按星期时间表规则、保存冲突处理与同步设置。
+- `android/`：`:core` 内核、序列化/编辑 API、`ScheduleFileStore` 与 WebDAV 同步；Compose 周课表网格（周次切换、当前课高亮、连堂/多作息）、查看/编辑模式、只读课程详情、格子规则编辑、科目管理、时间表编辑、按星期时间表规则、保存冲突处理与同步设置；横屏与阔折叠适配（紧凑顶栏/网格、内屏两栏详情与编辑）。
 - `shared/web/`：Vite + TS 只读课表页，优先请求内嵌服务 `/api/schedule`，失败回退示例数据；支持 break 状态展示。
+- macOS 与 Android 跟随系统浅色/深色外观：macOS 使用语义色并校正深色卡片对比；Android 使用 Material 3 dark scheme、夜间窗口主题和对应的系统栏图标样式。
 
 [todo]：
 

@@ -99,9 +99,9 @@ struct MenuBarItemView: View {
     private func progressBar(_ progress: CGFloat) -> some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.22))
+                Capsule().fill(Color.primary.opacity(0.22))
                 Capsule()
-                    .fill(.white.opacity(0.95))
+                    .fill(Color.primary.opacity(0.95))
                     .frame(width: geometry.size.width * progress)
             }
         }

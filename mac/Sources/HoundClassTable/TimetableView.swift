@@ -8,6 +8,7 @@ import SwiftUI
 struct TimetableView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var pager: WeekPager
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var editingCell: CellEditContext?
     @State private var editingDayLayout: DayLayoutEditContext?
@@ -559,7 +560,7 @@ struct TimetableView: View {
                 // 背景与左侧色条作为整体裁剪，四条圆角由同一个形状决定。
                 ZStack(alignment: .leading) {
                     Rectangle()
-                        .fill(isCurrent ? tint : tint.opacity(0.16))
+                        .fill(isCurrent ? tint : tint.opacity(colorScheme == .dark ? 0.24 : 0.16))
                     if !isCurrent {
                         Rectangle()
                             .fill(tint)
