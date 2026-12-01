@@ -23,6 +23,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +49,14 @@ private data class RuleDraft(
     val span: Int,
 )
 
+private fun Rule.toDraft() = RuleDraft(
+    weeks = weeks,
+    parity = weekParity,
+    subject = subject,
+    location = location.orEmpty(),
+    span = span,
+)
+
 /** 某天某节的规则编辑器。规则按单元格保存，可包含多个周次/单双周规则。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,6 +69,33 @@ fun CellEditorSheet(
     onApply: (List<Rule>) -> String?,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        CellEditorContent(
+            schedule = schedule,
+            dayKey = dayKey,
+            slotId = slotId,
+            week = week,
+            onApply = onApply,
+            onDone = onDismiss,
+            onCancel = onDismiss,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/** 规则编辑器正文；窄屏放进底部 sheet，阔屏放进固定侧栏。 */
+@Composable
+fun CellEditorContent(
+    schedule: Schedule,
+    dayKey: String,
+    slotId: String,
+    week: Int,
+    onApply: (List<Rule>) -> String?,
+    onDone: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    onDirtyChange: (Boolean) -> Unit = {},
+) {
     val subjectOptions = remember(schedule.subjects) {
         schedule.subjects.entries
             .sortedBy { it.value.name }
@@ -71,242 +108,238 @@ fun CellEditorSheet(
     val resolved = resolveEntry(schedule, dayKey, slotId, week, layoutId)
     val resolvedSubject = resolved?.let { schedule.subjects[it.subject] }
 
-    var drafts by remember(schedule, dayKey, slotId) {
-        mutableStateOf(
-            schedule.grid[dayKey]?.get(slotId).orEmpty().map { rule ->
-                RuleDraft(
-                    weeks = rule.weeks,
-                    parity = rule.weekParity,
-                    subject = rule.subject,
-                    location = rule.location.orEmpty(),
-                    span = rule.span,
-                )
-            }
-        )
+    val sourceDrafts = remember(schedule, dayKey, slotId) {
+        schedule.grid[dayKey]?.get(slotId).orEmpty().map { it.toDraft() }
     }
-    var error by remember { mutableStateOf<String?>(null) }
+    var drafts by remember(schedule, dayKey, slotId) {
+        mutableStateOf(sourceDrafts)
+    }
+    var error by remember(schedule, dayKey, slotId) { mutableStateOf<String?>(null) }
+    val dirty = drafts != sourceDrafts
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-        ) {
-            Text("编辑 ${weekdayLabel(dayKey)} · $slotName",
-                fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("第 $week 周预览；规则可覆盖多个周次。",
-                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    LaunchedEffect(dirty) { onDirtyChange(dirty) }
+    DisposableEffect(Unit) {
+        onDispose { onDirtyChange(false) }
+    }
 
-            if (resolved != null) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                ) {
-                    Column(Modifier.padding(10.dp)) {
-                        Text(
-                            resolvedSubject?.name ?: resolved.subject,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        val meta = listOfNotNull(
-                            resolved.location?.takeIf { it.isNotBlank() },
-                            resolvedSubject?.teacher?.takeIf { it.isNotBlank() },
-                        ).joinToString(" · ")
-                        if (meta.isNotBlank()) {
-                            Text(
-                                meta,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+    ) {
+        Text("编辑 ${weekdayLabel(dayKey)} · $slotName",
+            fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text("第 $week 周预览；规则可覆盖多个周次。",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-            if (drafts.isEmpty()) {
-                Text(
-                    "这一格还没有规则。添加一条规则即可排课。",
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            drafts.forEachIndexed { index, draft ->
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp),
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
-                ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("规则 ${index + 1}", fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp)
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = {
-                                drafts = drafts.toMutableList().also { it.removeAt(index) }
-                                error = null
-                            }) { Text("删除") }
-                        }
-
-                        SubjectPicker(
-                            options = subjectOptions,
-                            selected = draft.subject,
-                            onSelected = { subject ->
-                                drafts = drafts.toMutableList().also {
-                                    it[index] = draft.copy(subject = subject)
-                                }
-                            },
-                        )
-
-                        OutlinedTextField(
-                            value = draft.weeks,
-                            onValueChange = { value ->
-                                drafts = drafts.toMutableList().also {
-                                    it[index] = it[index].copy(weeks = value)
-                                }
-                            },
-                            label = { Text("周次") },
-                            placeholder = { Text("如 1-8,10,12-16") },
-                            singleLine = true,
-                            isError = runCatching { parseWeeks(draft.weeks) }.isFailure,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
-                        Row(
-                            modifier = Modifier.padding(top = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            FilterChip(
-                                selected = draft.parity == null,
-                                onClick = {
-                                    drafts = drafts.toMutableList().also {
-                                        it[index] = draft.copy(parity = null)
-                                    }
-                                },
-                                label = { Text("不限") },
-                            )
-                            FilterChip(
-                                selected = draft.parity == "odd",
-                                onClick = {
-                                    drafts = drafts.toMutableList().also {
-                                        it[index] = draft.copy(parity = "odd")
-                                    }
-                                },
-                                label = { Text("单周") },
-                            )
-                            FilterChip(
-                                selected = draft.parity == "even",
-                                onClick = {
-                                    drafts = drafts.toMutableList().also {
-                                        it[index] = draft.copy(parity = "even")
-                                    }
-                                },
-                                label = { Text("双周") },
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = draft.location,
-                            onValueChange = { value ->
-                                drafts = drafts.toMutableList().also {
-                                    it[index] = it[index].copy(location = value)
-                                }
-                            },
-                            label = { Text("教室覆盖（可选）") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("连堂", fontSize = 13.sp)
-                            TextButton(
-                                onClick = {
-                                    drafts = drafts.toMutableList().also {
-                                        it[index] = draft.copy(
-                                            span = (draft.span - 1).coerceAtLeast(1)
-                                        )
-                                    }
-                                },
-                                enabled = draft.span > 1,
-                            ) { Text("-") }
-                            Text("${draft.span} 节", fontSize = 13.sp)
-                            TextButton(
-                                onClick = {
-                                    drafts = drafts.toMutableList().also {
-                                        it[index] = draft.copy(
-                                            span = (draft.span + 1).coerceAtMost(spanLimit)
-                                        )
-                                    }
-                                },
-                                enabled = draft.span < spanLimit,
-                            ) { Text("+") }
-                            Spacer(Modifier.weight(1f))
-                            Text("上限 $spanLimit", fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-
-            TextButton(
-                onClick = {
-                    if (subjectOptions.isEmpty()) {
-                        error = "请先创建科目"
-                        return@TextButton
-                    }
-                    drafts = drafts + RuleDraft(
-                        weeks = week.toString(),
-                        parity = null,
-                        subject = subjectOptions.first().first,
-                        location = "",
-                        span = 1,
+        if (resolved != null) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+            ) {
+                Column(Modifier.padding(10.dp)) {
+                    Text(
+                        resolvedSubject?.name ?: resolved.subject,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                },
-                modifier = Modifier.padding(top = 6.dp),
-            ) { Text("添加规则") }
-
-            if (error != null) {
-                Text(error!!, color = MaterialTheme.colorScheme.error,
-                    fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
+                    val meta = listOfNotNull(
+                        resolved.location?.takeIf { it.isNotBlank() },
+                        resolvedSubject?.teacher?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(
+                            meta,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
+        }
 
-            Row(
+        if (drafts.isEmpty()) {
+            Text(
+                "这一格还没有规则。添加一条规则即可排课。",
+                modifier = Modifier.padding(vertical = 14.dp),
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        drafts.forEachIndexed { index, draft ->
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.End,
+                    .padding(top = 12.dp),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
             ) {
-                TextButton(onClick = onDismiss) { Text("取消") }
-                Spacer(Modifier.width(4.dp))
-                TextButton(onClick = {
-                    val built = try {
-                        drafts.map { draft ->
-                            Rule(
-                                weeks = draft.weeks.trim(),
-                                weekParity = draft.parity,
-                                subject = draft.subject,
-                                location = draft.location.trim().ifBlank { null },
-                                span = draft.span,
-                            )
-                        }
-                    } catch (exception: Exception) {
-                        error = exception.message ?: "规则格式非法"
-                        return@TextButton
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("规则 ${index + 1}", fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = {
+                            drafts = drafts.toMutableList().also { it.removeAt(index) }
+                            error = null
+                        }) { Text("删除") }
                     }
-                    val result = onApply(built)
-                    if (result == null) onDismiss() else error = result
-                }) { Text("应用") }
+
+                    SubjectPicker(
+                        options = subjectOptions,
+                        selected = draft.subject,
+                        onSelected = { subject ->
+                            drafts = drafts.toMutableList().also {
+                                it[index] = draft.copy(subject = subject)
+                            }
+                        },
+                    )
+
+                    OutlinedTextField(
+                        value = draft.weeks,
+                        onValueChange = { value ->
+                            drafts = drafts.toMutableList().also {
+                                it[index] = it[index].copy(weeks = value)
+                            }
+                        },
+                        label = { Text("周次") },
+                        placeholder = { Text("如 1-8,10,12-16") },
+                        singleLine = true,
+                        isError = runCatching { parseWeeks(draft.weeks) }.isFailure,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(
+                        modifier = Modifier.padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FilterChip(
+                            selected = draft.parity == null,
+                            onClick = {
+                                drafts = drafts.toMutableList().also {
+                                    it[index] = draft.copy(parity = null)
+                                }
+                            },
+                            label = { Text("不限") },
+                        )
+                        FilterChip(
+                            selected = draft.parity == "odd",
+                            onClick = {
+                                drafts = drafts.toMutableList().also {
+                                    it[index] = draft.copy(parity = "odd")
+                                }
+                            },
+                            label = { Text("单周") },
+                        )
+                        FilterChip(
+                            selected = draft.parity == "even",
+                            onClick = {
+                                drafts = drafts.toMutableList().also {
+                                    it[index] = draft.copy(parity = "even")
+                                }
+                            },
+                            label = { Text("双周") },
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = draft.location,
+                        onValueChange = { value ->
+                            drafts = drafts.toMutableList().also {
+                                it[index] = it[index].copy(location = value)
+                            }
+                        },
+                        label = { Text("教室覆盖（可选）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("连堂", fontSize = 13.sp)
+                        TextButton(
+                            onClick = {
+                                drafts = drafts.toMutableList().also {
+                                    it[index] = draft.copy(
+                                        span = (draft.span - 1).coerceAtLeast(1)
+                                    )
+                                }
+                            },
+                            enabled = draft.span > 1,
+                        ) { Text("-") }
+                        Text("${draft.span} 节", fontSize = 13.sp)
+                        TextButton(
+                            onClick = {
+                                drafts = drafts.toMutableList().also {
+                                    it[index] = draft.copy(
+                                        span = (draft.span + 1).coerceAtMost(spanLimit)
+                                    )
+                                }
+                            },
+                            enabled = draft.span < spanLimit,
+                        ) { Text("+") }
+                        Spacer(Modifier.weight(1f))
+                        Text("上限 $spanLimit", fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
+        }
+
+        TextButton(
+            onClick = {
+                if (subjectOptions.isEmpty()) {
+                    error = "请先创建科目"
+                    return@TextButton
+                }
+                drafts = drafts + RuleDraft(
+                    weeks = week.toString(),
+                    parity = null,
+                    subject = subjectOptions.first().first,
+                    location = "",
+                    span = 1,
+                )
+            },
+            modifier = Modifier.padding(top = 6.dp),
+        ) { Text("添加规则") }
+
+        if (error != null) {
+            Text(error!!, color = MaterialTheme.colorScheme.error,
+                fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = onCancel) { Text("取消") }
+            Spacer(Modifier.width(4.dp))
+            TextButton(onClick = {
+                val built = try {
+                    drafts.map { draft ->
+                        Rule(
+                            weeks = draft.weeks.trim(),
+                            weekParity = draft.parity,
+                            subject = draft.subject,
+                            location = draft.location.trim().ifBlank { null },
+                            span = draft.span,
+                        )
+                    }
+                } catch (exception: Exception) {
+                    error = exception.message ?: "规则格式非法"
+                    return@TextButton
+                }
+                val result = onApply(built)
+                if (result == null) onDone() else error = result
+            }) { Text("应用") }
         }
     }
 }

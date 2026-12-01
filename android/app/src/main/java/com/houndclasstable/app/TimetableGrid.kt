@@ -51,8 +51,10 @@ import com.houndclasstable.core.resolveEntry
 private val TimeColumnWidth: Dp = 50.dp
 private val MinDayColumnWidth: Dp = 40.dp
 private val HeaderHeight: Dp = 64.dp
+private val DenseHeaderHeight: Dp = 56.dp
 private val WideRowHeight: Dp = 82.dp
 private val CompactRowHeight: Dp = 76.dp
+private val DenseRowHeight: Dp = 64.dp
 
 private data class GridRow(
     val id: String,
@@ -93,6 +95,7 @@ fun TimetableGrid(
     onCellClick: (dayKey: String, slotId: String) -> Unit,
     onHeaderClick: (dayKey: String) -> Unit,
     modifier: Modifier = Modifier,
+    dense: Boolean = false,
 ) {
     val rows = remember(schedule, week) { gridRows(schedule, week) }
     val vertical = rememberScrollState()
@@ -104,7 +107,12 @@ fun TimetableGrid(
         val rawDayWidth = available / 7f
         val dayWidth = if (rawDayWidth < MinDayColumnWidth) MinDayColumnWidth else rawDayWidth
         val compact = dayWidth < 72.dp
-        val rowHeight = if (compact) CompactRowHeight else WideRowHeight
+        val rowHeight = when {
+            dense -> DenseRowHeight
+            compact -> CompactRowHeight
+            else -> WideRowHeight
+        }
+        val headerHeight = if (dense) DenseHeaderHeight else HeaderHeight
 
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -114,7 +122,7 @@ fun TimetableGrid(
             Column(
                 modifier = Modifier.verticalScroll(vertical),
             ) {
-                Row(Modifier.height(HeaderHeight)) {
+                Row(Modifier.height(headerHeight)) {
                     Box(
                         Modifier
                             .width(TimeColumnWidth)
@@ -154,6 +162,7 @@ fun TimetableGrid(
                                 row = row,
                                 width = dayWidth,
                                 compact = compact,
+                                dense = dense,
                                 dividerColor = dividerColor,
                                 onClick = onCellClick,
                             )
@@ -201,6 +210,7 @@ private fun DayHeaderCell(
             Text(
                 weekdayLabel(dayKey),
                 fontSize = if (compact) 12.sp else 13.sp,
+                lineHeight = if (compact) 14.sp else 15.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
             )
@@ -208,6 +218,7 @@ private fun DayHeaderCell(
                 Text(
                     if (compact) "今" else " 今天",
                     fontSize = if (compact) 8.sp else 10.sp,
+                    lineHeight = if (compact) 10.sp else 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -217,6 +228,7 @@ private fun DayHeaderCell(
         Text(
             dateLabel(schedule.meta.semesterStart, week, index),
             fontSize = if (compact) 10.sp else 11.sp,
+            lineHeight = if (compact) 12.sp else 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
@@ -225,6 +237,7 @@ private fun DayHeaderCell(
             Text(
                 if (compact) layoutName.take(2) else layoutName,
                 fontSize = if (compact) 9.sp else 10.sp,
+                lineHeight = if (compact) 11.sp else 12.sp,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -254,9 +267,9 @@ private fun TimeCell(row: GridRow, dividerColor: Color) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(row.name, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(row.start, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(row.end, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(row.name, fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(row.start, fontSize = 9.sp, lineHeight = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(row.end, fontSize = 9.sp, lineHeight = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Box(
             Modifier
@@ -278,6 +291,7 @@ private fun DayCell(
     row: GridRow,
     width: Dp,
     compact: Boolean,
+    dense: Boolean,
     dividerColor: Color,
     onClick: (String, String) -> Unit,
 ) {
@@ -363,7 +377,7 @@ private fun DayCell(
                             .weight(1f)
                             .fillMaxHeight()
                             .padding(
-                                start = if (compact) 4.dp else 8.dp,
+                                start = if (compact || dense) 4.dp else 8.dp,
                                 end = 2.dp,
                                 top = 1.dp,
                                 bottom = 1.dp,
@@ -372,36 +386,64 @@ private fun DayCell(
                         Text(
                             title,
                             fontSize = 12.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = foreground,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (!location.isNullOrBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                LocationPin(
-                                    color = secondary,
-                                    size = if (compact) 10.dp else 9.dp,
-                                )
-                                Spacer(Modifier.width(2.dp))
+                        if (dense) {
+                            // 短屏横屏把地点和教师压成一行，给课程名留出更多高度。
+                            val meta = listOfNotNull(
+                                location?.takeIf { it.isNotBlank() },
+                                teacher?.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            if (meta.isNotBlank()) {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    if (!location.isNullOrBlank()) {
+                                        LocationPin(color = secondary, size = 9.dp)
+                                        Spacer(Modifier.width(2.dp))
+                                    }
+                                    Text(
+                                        meta,
+                                        modifier = Modifier.weight(1f),
+                                        fontSize = 9.sp,
+                                        lineHeight = 11.sp,
+                                        color = secondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        } else {
+                            if (!location.isNullOrBlank()) {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    LocationPin(
+                                        color = secondary,
+                                        size = if (compact) 10.dp else 9.dp,
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(
+                                        if (compact) compactLocation(location) else location,
+                                        modifier = Modifier.weight(1f),
+                                        fontSize = if (compact) 10.sp else 9.sp,
+                                        lineHeight = if (compact) 12.sp else 11.sp,
+                                        color = secondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (!teacher.isNullOrBlank()) {
                                 Text(
-                                    if (compact) compactLocation(location) else location,
-                                    modifier = Modifier.weight(1f),
+                                    teacher,
                                     fontSize = if (compact) 10.sp else 9.sp,
+                                    lineHeight = if (compact) 12.sp else 11.sp,
                                     color = secondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        }
-                        if (!teacher.isNullOrBlank()) {
-                            Text(
-                                teacher,
-                                fontSize = if (compact) 10.sp else 9.sp,
-                                color = secondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         }
                     }
                 }
@@ -423,6 +465,7 @@ private fun DayCell(
                     .align(Alignment.BottomEnd)
                     .padding(3.dp),
                 fontSize = 8.sp,
+                lineHeight = 10.sp,
                 color = secondary,
             )
         }

@@ -5,19 +5,28 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -42,15 +52,18 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.houndclasstable.core.Evaluation
-import com.houndclasstable.core.blockSlots
+import com.houndclasstable.core.Rule
 import com.houndclasstable.core.Schedule
+import com.houndclasstable.core.blockSlots
 import java.time.OffsetDateTime
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -62,6 +75,10 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
     val state by viewModel.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
+    val isWide = configuration.screenWidthDp >= 840
+    val isDense = isLandscape && !isWide
 
     var menuOpen by remember { mutableStateOf(false) }
     var cellTarget by remember { mutableStateOf<CellTarget?>(null) }
@@ -76,19 +93,44 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
     var exitDialog by remember { mutableStateOf(false) }
     var pendingExitAfterSave by remember { mutableStateOf(false) }
 
+    // 阔屏两栏：右栏选中项与未应用的草稿。
+    var selectedCell by remember { mutableStateOf<CellTarget?>(null) }
+    var paneEditing by remember { mutableStateOf(false) }
+    var paneDirty by remember { mutableStateOf(false) }
+    var pendingCellChange by remember { mutableStateOf<CellTarget?>(null) }
+    var discardPaneDialog by remember { mutableStateOf(false) }
+
+    val draftBlocking = isWide && paneDirty
+
     fun requestExitEdit() {
-        if (!state.isDirty) {
-            isEditing = false
+        when {
+            draftBlocking -> discardPaneDialog = true
+            !state.isDirty -> isEditing = false
+            else -> exitDialog = true
+        }
+    }
+
+    fun selectCell(target: CellTarget) {
+        if (isWide && paneDirty && target != selectedCell) {
+            pendingCellChange = target
         } else {
-            exitDialog = true
+            selectedCell = target
+            if (isEditing) paneEditing = true
         }
     }
 
     val hasOverlay = cellTarget != null || dayLayoutKey != null ||
         detailTarget != null || dayDetailKey != null ||
         showSubjects || showTimeLayouts || showSync || confirmReload ||
-        exitDialog || state.pendingSaveConflict || state.syncConflict
-    BackHandler(enabled = isEditing && !hasOverlay) { requestExitEdit() }
+        exitDialog || pendingCellChange != null || discardPaneDialog ||
+        state.pendingSaveConflict || state.syncConflict
+    BackHandler(enabled = isEditing && !hasOverlay) {
+        if (isWide && paneEditing) {
+            if (paneDirty) discardPaneDialog = true else paneEditing = false
+        } else {
+            requestExitEdit()
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -96,6 +138,14 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // 离开编辑模式时收起右栏编辑器，避免残留草稿。
+    LaunchedEffect(isEditing) {
+        if (!isEditing) {
+            paneEditing = false
+            paneDirty = false
+        }
     }
 
     LaunchedEffect(state.saveError) {
@@ -129,16 +179,52 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             Column {
                 TopAppBar(
                     title = {
-                        Text(
-                            state.schedule?.meta?.name ?: "HoundClassTable",
-                            maxLines = 1,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                state.schedule?.meta?.name ?: "HoundClassTable",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (isLandscape && isEditing) {
+                                    Modifier.weight(1f, fill = false)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            if (isLandscape && isEditing) {
+                                Spacer(Modifier.width(6.dp))
+                                val accent = if (state.isDirty) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                                Surface(
+                                    color = accent.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(4.dp),
+                                ) {
+                                    Text(
+                                        if (state.isDirty) "编辑中 · 未保存" else "编辑中",
+                                        fontSize = 9.sp,
+                                        color = accent,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(
+                                            horizontal = 4.dp,
+                                            vertical = 1.dp,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
                     },
                     actions = {
+                        if (isLandscape) {
+                            WeekStepper(state, viewModel, enabled = !draftBlocking)
+                            Spacer(Modifier.width(2.dp))
+                        }
                         if (isEditing) {
                             TextButton(
                                 onClick = { viewModel.save() },
@@ -146,11 +232,24 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
                             ) { Text("保存") }
                             TextButton(onClick = { requestExitEdit() }) { Text("完成") }
                         } else {
-                            TextButton(onClick = { isEditing = true }) { Text("编辑") }
+                            TextButton(onClick = {
+                                isEditing = true
+                                if (isWide) paneEditing = selectedCell != null
+                            }) { Text("编辑") }
                         }
                         Box {
                             TextButton(onClick = { menuOpen = true }) { Text("更多") }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                if (isLandscape && state.displayWeek != state.currentWeek) {
+                                    DropdownMenuItem(
+                                        text = { Text("回到本周") },
+                                        enabled = !draftBlocking,
+                                        onClick = {
+                                            menuOpen = false
+                                            viewModel.backToCurrentWeek()
+                                        },
+                                    )
+                                }
                                 if (isEditing) {
                                     DropdownMenuItem(text = { Text("科目") }, onClick = {
                                         menuOpen = false; showSubjects = true
@@ -172,34 +271,40 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
                             }
                         }
                     },
+                    // 横屏时把顶部状态栏和侧边挖孔都算进来，标题不会被摄像头挡住。
+                    windowInsets = WindowInsets.statusBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                 )
-                WeekNavigator(state, viewModel)
-                if (isEditing) {
-                    Surface(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val dirty = state.isDirty
-                            Box(
-                                Modifier
-                                    .size(6.dp)
-                                    .background(
-                                        if (dirty) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.primary,
-                                        CircleShape,
-                                    ),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (dirty) "编辑模式 · 有未保存修改"
-                                else "编辑模式 · 点击格子修改课表",
-                                fontSize = 11.sp,
-                                color = if (dirty) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.primary,
-                            )
+                if (!isLandscape) {
+                    WeekNavigator(state, viewModel, enabled = !draftBlocking)
+                    if (isEditing) {
+                        Surface(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val dirty = state.isDirty
+                                Box(
+                                    Modifier
+                                        .size(6.dp)
+                                        .background(
+                                            if (dirty) MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.primary,
+                                            CircleShape,
+                                        ),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (dirty) "编辑模式 · 有未保存修改"
+                                    else "编辑模式 · 点击格子修改课表",
+                                    fontSize = 11.sp,
+                                    color = if (dirty) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                     }
                 }
@@ -210,7 +315,10 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
         Column(
             modifier = Modifier
                 .padding(padding)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(
+                    horizontal = if (isLandscape) 8.dp else 12.dp,
+                    vertical = if (isLandscape) 4.dp else 8.dp,
+                )
                 .fillMaxSize(),
         ) {
             val schedule = state.schedule
@@ -227,22 +335,54 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
                     Text(state.loadError!!, color = MaterialTheme.colorScheme.error,
                         fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
                 }
-                NowBanner(schedule, state.evaluation)
-                Spacer(Modifier.padding(3.dp))
-                WeekPagerContent(
-                    state = state,
-                    viewModel = viewModel,
-                    onCellClick = { dayKey, slotId ->
-                        val target = CellTarget(dayKey, slotId)
-                        if (isEditing) cellTarget = target else detailTarget = target
-                    },
-                    onHeaderClick = {
-                        if (isEditing) dayLayoutKey = it else dayDetailKey = it
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                )
+                Row(Modifier.fillMaxSize()) {
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        NowBanner(schedule, state.evaluation, compact = isLandscape)
+                        Spacer(Modifier.height(if (isLandscape) 4.dp else 6.dp))
+                        WeekPagerContent(
+                            state = state,
+                            viewModel = viewModel,
+                            dense = isDense,
+                            userScrollEnabled = !draftBlocking,
+                            onCellClick = { dayKey, slotId ->
+                                val target = CellTarget(dayKey, slotId)
+                                when {
+                                    isWide -> selectCell(target)
+                                    isEditing -> cellTarget = target
+                                    else -> detailTarget = target
+                                }
+                            },
+                            onHeaderClick = {
+                                if (isEditing) dayLayoutKey = it else dayDetailKey = it
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        )
+                    }
+                    if (isWide) {
+                        VerticalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                        CourseSidePane(
+                            schedule = schedule,
+                            week = state.displayWeek,
+                            selected = selectedCell,
+                            isEditing = isEditing,
+                            paneEditing = paneEditing,
+                            onStartEdit = { paneEditing = true },
+                            onCancelEdit = { paneEditing = false },
+                            onApplied = { paneEditing = false },
+                            onDirtyChange = { paneDirty = it },
+                            onApplyRules = { target, rules ->
+                                viewModel.setRules(target.dayKey, target.slotId, rules)
+                            },
+                            modifier = Modifier
+                                .width(320.dp)
+                                .fillMaxHeight(),
+                        )
+                    }
+                }
             }
         }
     }
@@ -345,6 +485,44 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
         )
     }
 
+    pendingCellChange?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingCellChange = null },
+            title = { Text("未应用的修改") },
+            text = { Text("切换格子会丢弃右栏中尚未应用的修改。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingCellChange = null
+                    paneDirty = false
+                    selectedCell = target
+                    paneEditing = true
+                }) { Text("放弃修改") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingCellChange = null }) { Text("取消") }
+            },
+        )
+    }
+
+    if (discardPaneDialog) {
+        AlertDialog(
+            onDismissRequest = { discardPaneDialog = false },
+            title = { Text("未应用的修改") },
+            text = { Text("右栏有尚未应用的修改。退出编辑模式会丢弃这些修改。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    discardPaneDialog = false
+                    paneDirty = false
+                    paneEditing = false
+                    if (state.isDirty) exitDialog = true else isEditing = false
+                }) { Text("放弃并退出") }
+            },
+            dismissButton = {
+                TextButton(onClick = { discardPaneDialog = false }) { Text("继续编辑") }
+            },
+        )
+    }
+
     if (exitDialog) {
         AlertDialog(
             onDismissRequest = { exitDialog = false },
@@ -420,8 +598,13 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
     }
 }
 
+/** 竖屏的居中周次导航。 */
 @Composable
-private fun WeekNavigator(state: ScheduleUiState, viewModel: ScheduleViewModel) {
+private fun WeekNavigator(
+    state: ScheduleUiState,
+    viewModel: ScheduleViewModel,
+    enabled: Boolean,
+) {
     // 周次导航固定在屏幕中线；右侧按钮和左侧同步状态不参与居中计算。
     Box(
         modifier = Modifier
@@ -434,7 +617,7 @@ private fun WeekNavigator(state: ScheduleUiState, viewModel: ScheduleViewModel) 
         ) {
             TextButton(
                 onClick = viewModel::goToPreviousWeek,
-                enabled = state.displayWeek > 1,
+                enabled = enabled && state.displayWeek > 1,
             ) { Text("<") }
             Text(
                 "第 ${state.displayWeek} 周",
@@ -444,15 +627,43 @@ private fun WeekNavigator(state: ScheduleUiState, viewModel: ScheduleViewModel) 
             )
             TextButton(
                 onClick = viewModel::goToNextWeek,
-                enabled = state.displayWeek < state.maxWeek,
+                enabled = enabled && state.displayWeek < state.maxWeek,
             ) { Text(">") }
         }
         if (state.displayWeek != state.currentWeek) {
             TextButton(
                 onClick = viewModel::backToCurrentWeek,
+                enabled = enabled,
                 modifier = Modifier.align(Alignment.CenterEnd),
             ) { Text("回到本周") }
         }
+    }
+}
+
+/** 横屏塞进顶栏的紧凑周次步进。 */
+@Composable
+private fun WeekStepper(
+    state: ScheduleUiState,
+    viewModel: ScheduleViewModel,
+    enabled: Boolean,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(
+            onClick = viewModel::goToPreviousWeek,
+            enabled = enabled && state.displayWeek > 1,
+            contentPadding = PaddingValues(horizontal = 8.dp),
+        ) { Text("<") }
+        Text(
+            "第 ${state.displayWeek} 周",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+        TextButton(
+            onClick = viewModel::goToNextWeek,
+            enabled = enabled && state.displayWeek < state.maxWeek,
+            contentPadding = PaddingValues(horizontal = 8.dp),
+        ) { Text(">") }
     }
 }
 
@@ -460,6 +671,8 @@ private fun WeekNavigator(state: ScheduleUiState, viewModel: ScheduleViewModel) 
 private fun WeekPagerContent(
     state: ScheduleUiState,
     viewModel: ScheduleViewModel,
+    dense: Boolean,
+    userScrollEnabled: Boolean,
     onCellClick: (String, String) -> Unit,
     onHeaderClick: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -488,6 +701,7 @@ private fun WeekPagerContent(
         state = pagerState,
         modifier = modifier,
         beyondViewportPageCount = 1,
+        userScrollEnabled = userScrollEnabled,
     ) { page ->
         TimetableGrid(
             schedule = schedule,
@@ -497,13 +711,14 @@ private fun WeekPagerContent(
             evaluation = state.evaluation,
             onCellClick = onCellClick,
             onHeaderClick = onHeaderClick,
+            dense = dense,
             modifier = Modifier.fillMaxSize(),
         )
     }
 }
 
 @Composable
-private fun NowBanner(schedule: Schedule, evaluation: Evaluation?) {
+private fun NowBanner(schedule: Schedule, evaluation: Evaluation?, compact: Boolean) {
     if (evaluation == null) return
     val current = evaluation.current
     val currentBreak = evaluation.currentBreak
@@ -549,23 +764,85 @@ private fun NowBanner(schedule: Schedule, evaluation: Evaluation?) {
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(
-                Modifier
-                    .width(9.dp)
-                    .background(color, CircleShape),
-            )
-            Column {
-                Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Text(detail, fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (compact) {
+            // 横屏只留一行，避免把短屏的网格挤掉。
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(8.dp).background(color, CircleShape))
+                Text(
+                    "$title · $detail",
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(9.dp).background(color, CircleShape))
+                Column {
+                    Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(detail, fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
 }
 
-
+/** 阔屏右侧固定的课程详情/规则编辑栏。 */
+@Composable
+private fun CourseSidePane(
+    schedule: Schedule,
+    week: Int,
+    selected: CellTarget?,
+    isEditing: Boolean,
+    paneEditing: Boolean,
+    onStartEdit: () -> Unit,
+    onCancelEdit: () -> Unit,
+    onApplied: () -> Unit,
+    onDirtyChange: (Boolean) -> Unit,
+    onApplyRules: (CellTarget, List<Rule>) -> String?,
+    modifier: Modifier = Modifier,
+) {
+    Surface(modifier = modifier, tonalElevation = 1.dp) {
+        val target = selected
+        when {
+            target == null -> Box(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (isEditing) "选择一个格子开始编辑" else "选择一个格子查看课程",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            isEditing && paneEditing -> CellEditorContent(
+                schedule = schedule,
+                dayKey = target.dayKey,
+                slotId = target.slotId,
+                week = week,
+                onApply = { rules -> onApplyRules(target, rules) },
+                onDone = onApplied,
+                onCancel = onCancelEdit,
+                onDirtyChange = onDirtyChange,
+                modifier = Modifier.fillMaxSize(),
+            )
+            else -> CourseDetailContent(
+                schedule = schedule,
+                dayKey = target.dayKey,
+                slotId = target.slotId,
+                week = week,
+                onEdit = onStartEdit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
