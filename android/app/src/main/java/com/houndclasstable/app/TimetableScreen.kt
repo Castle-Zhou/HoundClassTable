@@ -1,5 +1,6 @@
 package com.houndclasstable.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -35,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +70,25 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
     var showTimeLayouts by remember { mutableStateOf(false) }
     var showSync by remember { mutableStateOf(false) }
     var confirmReload by remember { mutableStateOf(false) }
+    var isEditing by rememberSaveable { mutableStateOf(false) }
+    var detailTarget by remember { mutableStateOf<CellTarget?>(null) }
+    var dayDetailKey by remember { mutableStateOf<String?>(null) }
+    var exitDialog by remember { mutableStateOf(false) }
+    var pendingExitAfterSave by remember { mutableStateOf(false) }
+
+    fun requestExitEdit() {
+        if (!state.isDirty) {
+            isEditing = false
+        } else {
+            exitDialog = true
+        }
+    }
+
+    val hasOverlay = cellTarget != null || dayLayoutKey != null ||
+        detailTarget != null || dayDetailKey != null ||
+        showSubjects || showTimeLayouts || showSync || confirmReload ||
+        exitDialog || state.pendingSaveConflict || state.syncConflict
+    BackHandler(enabled = isEditing && !hasOverlay) { requestExitEdit() }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -91,6 +113,20 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
             snackbar.showSnackbar(status)
         }
     }
+    LaunchedEffect(state.isDirty, state.saving, state.pendingSaveConflict,
+        state.saveError, pendingExitAfterSave) {
+        if (!pendingExitAfterSave) return@LaunchedEffect
+        if (state.saving) return@LaunchedEffect
+        when {
+            !state.isDirty -> {
+                pendingExitAfterSave = false
+                isEditing = false
+            }
+            state.pendingSaveConflict || state.saveError != null -> {
+                pendingExitAfterSave = false
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -103,24 +139,26 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
                         )
                     },
                     actions = {
-                        if (state.isDirty) {
-                            Text("未保存", fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(end = 4.dp))
+                        if (isEditing) {
+                            TextButton(
+                                onClick = { viewModel.save() },
+                                enabled = state.isDirty && !state.saving,
+                            ) { Text("保存") }
+                            TextButton(onClick = { requestExitEdit() }) { Text("完成") }
+                        } else {
+                            TextButton(onClick = { isEditing = true }) { Text("编辑") }
                         }
-                        TextButton(
-                            onClick = { viewModel.save() },
-                            enabled = state.isDirty && !state.saving,
-                        ) { Text("保存") }
                         Box {
                             TextButton(onClick = { menuOpen = true }) { Text("更多") }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(text = { Text("科目") }, onClick = {
-                                    menuOpen = false; showSubjects = true
-                                })
-                                DropdownMenuItem(text = { Text("时间表") }, onClick = {
-                                    menuOpen = false; showTimeLayouts = true
-                                })
+                                if (isEditing) {
+                                    DropdownMenuItem(text = { Text("科目") }, onClick = {
+                                        menuOpen = false; showSubjects = true
+                                    })
+                                    DropdownMenuItem(text = { Text("时间表") }, onClick = {
+                                        menuOpen = false; showTimeLayouts = true
+                                    })
+                                }
                                 DropdownMenuItem(text = { Text("立即同步") }, onClick = {
                                     menuOpen = false; viewModel.syncNow()
                                 })
@@ -136,6 +174,35 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
                     },
                 )
                 WeekNavigator(state, viewModel)
+                if (isEditing) {
+                    Surface(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val dirty = state.isDirty
+                            Box(
+                                Modifier
+                                    .size(6.dp)
+                                    .background(
+                                        if (dirty) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.primary,
+                                        CircleShape,
+                                    ),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (dirty) "编辑模式 · 有未保存修改"
+                                else "编辑模式 · 点击格子修改课表",
+                                fontSize = 11.sp,
+                                color = if (dirty) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
             }
         },
         snackbarHost = { SnackbarHost(snackbar) },
@@ -165,13 +232,51 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
                 WeekPagerContent(
                     state = state,
                     viewModel = viewModel,
-                    onCellClick = { dayKey, slotId -> cellTarget = CellTarget(dayKey, slotId) },
-                    onHeaderClick = { dayLayoutKey = it },
+                    onCellClick = { dayKey, slotId ->
+                        val target = CellTarget(dayKey, slotId)
+                        if (isEditing) cellTarget = target else detailTarget = target
+                    },
+                    onHeaderClick = {
+                        if (isEditing) dayLayoutKey = it else dayDetailKey = it
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                 )
             }
+        }
+    }
+
+    detailTarget?.let { target ->
+        state.schedule?.let { schedule ->
+            CourseDetailSheet(
+                schedule = schedule,
+                dayKey = target.dayKey,
+                slotId = target.slotId,
+                week = state.displayWeek,
+                onDismiss = { detailTarget = null },
+                onEdit = {
+                    detailTarget = null
+                    isEditing = true
+                    cellTarget = target
+                },
+            )
+        }
+    }
+
+    dayDetailKey?.let { dayKey ->
+        state.schedule?.let { schedule ->
+            DayLayoutDetailSheet(
+                schedule = schedule,
+                dayKey = dayKey,
+                week = state.displayWeek,
+                onDismiss = { dayDetailKey = null },
+                onEdit = {
+                    dayDetailKey = null
+                    isEditing = true
+                    dayLayoutKey = dayKey
+                },
+            )
         }
     }
 
@@ -237,6 +342,31 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
             onDismiss = { showSync = false },
             onSave = viewModel::saveSyncSettings,
             onSync = { force -> viewModel.syncNow(force) },
+        )
+    }
+
+    if (exitDialog) {
+        AlertDialog(
+            onDismissRequest = { exitDialog = false },
+            title = { Text("退出编辑模式") },
+            text = { Text("有未保存的修改。保存后退出，还是丢弃这些修改？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    exitDialog = false
+                    pendingExitAfterSave = true
+                    viewModel.save()
+                }) { Text("保存并退出") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        exitDialog = false
+                        viewModel.reload()
+                        isEditing = false
+                    }) { Text("丢弃修改") }
+                    TextButton(onClick = { exitDialog = false }) { Text("取消") }
+                }
+            },
         )
     }
 
