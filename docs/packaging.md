@@ -52,6 +52,7 @@ VERSION=0.2.0 BUNDLE_ID=com.example.houndclasstable mac/Scripts/package-app.sh
 - 主窗口按需从菜单栏打开。
 - 内嵌 Web 服务监听 `127.0.0.1:8787`，静态资源来自 `Contents/Resources/web`。
 - 课表文件仍默认位于 `~/Library/Application Support/HoundClassTable/schedule.jsonc`，不随 App bundle 移动。
+- 当前 `Info.plist` 设置了 `NSAllowsArbitraryLoads`，允许自建 WebDAV 使用明文 HTTP；这只是自用测试的取舍，改用 HTTPS 后应移除。
 
 ## 当前限制
 
