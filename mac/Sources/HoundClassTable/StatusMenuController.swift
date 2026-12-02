@@ -97,8 +97,8 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        // 打开菜单前再同步一次，避免状态项宽度停留在上一节课。
-        updateStatusItemLength()
+        // 不在菜单即将展示时改状态项长度：AppKit 会按旧 frame 定位菜单，
+        // 导致菜单跑到状态项右侧。长度已由模型变化和 onLayoutChanged 提前同步。
         menu.removeAllItems()
         let width = preferredMenuWidth()
         menu.minimumWidth = width
