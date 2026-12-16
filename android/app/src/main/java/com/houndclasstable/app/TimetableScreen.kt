@@ -1,6 +1,7 @@
 package com.houndclasstable.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -177,11 +179,14 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
         }
     }
 
+    val colors = paperColors()
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
+        containerColor = colors.canvas,
         topBar = {
             Column {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.canvas),
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -339,6 +344,7 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
                         NowBanner(
                             schedule,
                             state.evaluation,
+                            dayKey = state.todayKey,
                             compact = isLandscape,
                             nowMinute = state.nowMinute,
                         )
@@ -725,83 +731,212 @@ private fun WeekPagerContent(
 private fun NowBanner(
     schedule: Schedule,
     evaluation: Evaluation?,
+    dayKey: String,
     compact: Boolean,
     nowMinute: Int,
 ) {
     if (evaluation == null) return
+    val colors = paperColors()
+    val week = evaluation.week
+    val blocks = remember(schedule, dayKey, week) {
+        todayBlocks(schedule, dayKey, week, 0)
+    }
     val current = evaluation.current
     val currentBreak = evaluation.currentBreak
     val next = evaluation.next
-    val dayKey = DAY_KEYS.getOrElse(java.time.LocalDate.now().dayOfWeek.value - 1) { "mon" }
-    val layout = com.houndclasstable.core.dayLayout(schedule, dayKey, evaluation.week)
-
-    val (title, detail, color) = when {
-        current != null -> {
-            val subject = schedule.subjects[current.subject]
-            val blockIds = blockSlots(schedule, current, dayKey, evaluation.week)
-            val endEntry = layout?.entries?.firstOrNull { it.id == blockIds.lastOrNull() }
-            val end = endEntry?.end ?: ""
-            val remaining = (endEntry?.endTime?.let {
-                it.hour * 60 + it.minute - nowMinute
-            } ?: 0).coerceAtLeast(0)
-            Triple(
-                "正在上 · ${current.slotName}",
-                "${subject?.name ?: current.subject} · $remaining 分钟后结束（$end）",
-                parseSubjectColor(subject?.color),
-            )
-        }
-        currentBreak != null -> Triple(
-            currentBreak.name,
-            "至 ${currentBreak.end}",
-            MaterialTheme.colorScheme.outline,
-        )
-        next != null -> {
-            val subject = schedule.subjects[next.subject]
-            val entry = layout?.entries?.firstOrNull { it.id == next.slot }
-            Triple(
-                "下一节 · ${next.slotName}",
-                "${subject?.name ?: next.subject} · ${entry?.start ?: ""} 开始",
-                parseSubjectColor(subject?.color),
-            )
-        }
-        else -> Triple("今天没有课了", "可以安排自己的时间", MaterialTheme.colorScheme.outline)
-    }
+    val currentBlock = current?.let { entry -> blocks.firstOrNull { it.id == entry.blockStart } }
+    val nextBlock = next?.let { entry -> blocks.firstOrNull { it.id == entry.blockStart } }
+    val layout = com.houndclasstable.core.dayLayout(schedule, dayKey, week)
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val bodySize = if (compact) 11.sp else 12.sp
+    val metaSize = if (compact) 9.sp else 10.sp
+    val titleSize = if (compact) 10.sp else 11.sp
+    val dotSize = if (compact) 7.dp else 8.dp
+    val currentTint = parseSubjectColor(currentBlock?.subject?.color)
+    val nextTint = parseSubjectColor(nextBlock?.subject?.color)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        color = colors.panel,
+        border = BorderStroke(1.dp, colors.panelStroke),
+        shadowElevation = 1.dp,
     ) {
-        if (compact) {
-            // 横屏只留一行，避免把短屏的网格挤掉。
+        Column(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 10.dp else 12.dp,
+                vertical = if (compact) 6.dp else 8.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
+        ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
             ) {
-                Box(Modifier.size(8.dp).background(color, CircleShape))
-                Text(
-                    "$title · $detail",
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                when {
+                    currentBlock != null -> {
+                        Box(Modifier.size(dotSize).background(currentTint, CircleShape))
+                        Text("正在上", fontSize = bodySize, fontWeight = FontWeight.Bold)
+                        Text(
+                            currentBlock.title,
+                            fontSize = titleSize,
+                            fontWeight = FontWeight.Bold,
+                            color = onSurfaceVariant,
+                        )
+                        BannerDescription(
+                            text = listOfNotNull(
+                                currentBlock.subject?.name ?: currentBlock.entry.subject,
+                                currentBlock.entry.location?.takeIf { it.isNotBlank() },
+                            ).joinToString(" · "),
+                            fontSize = bodySize,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "还剩 ${formatDuration((currentBlock.endMinutes - nowMinute).coerceAtLeast(0))}",
+                            fontSize = bodySize,
+                            color = onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    current != null -> {
+                        val subject = schedule.subjects[current.subject]
+                        Box(
+                            Modifier.size(dotSize)
+                                .background(parseSubjectColor(subject?.color), CircleShape),
+                        )
+                        Text("正在上", fontSize = bodySize, fontWeight = FontWeight.Bold)
+                        BannerDescription(
+                            text = listOfNotNull(
+                                current.slotName,
+                                subject?.name ?: current.subject,
+                                current.location?.takeIf { it.isNotBlank() },
+                            ).joinToString(" · "),
+                            fontSize = bodySize,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    currentBreak != null -> {
+                        Box(
+                            Modifier.size(dotSize)
+                                .background(MaterialTheme.colorScheme.outline, CircleShape),
+                        )
+                        Text(currentBreak.name, fontSize = bodySize, fontWeight = FontWeight.Bold)
+                        BannerDescription(
+                            text = "${currentBreak.start}–${currentBreak.end}",
+                            fontSize = bodySize,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "还有 ${formatDuration((minutesOfDay(currentBreak.end) - nowMinute).coerceAtLeast(0))}",
+                            fontSize = bodySize,
+                            color = onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    nextBlock != null -> {
+                        Box(Modifier.size(dotSize).background(nextTint, CircleShape))
+                        Text("下一节", fontSize = bodySize, fontWeight = FontWeight.Bold)
+                        Text(
+                            nextBlock.title,
+                            fontSize = titleSize,
+                            fontWeight = FontWeight.Bold,
+                            color = onSurfaceVariant,
+                        )
+                        BannerDescription(
+                            text = listOfNotNull(
+                                nextBlock.subject?.name ?: nextBlock.entry.subject,
+                                nextBlock.entry.location?.takeIf { it.isNotBlank() },
+                            ).joinToString(" · "),
+                            fontSize = bodySize,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "还有 ${formatDuration((nextBlock.startMinutes - nowMinute).coerceAtLeast(0))}",
+                            fontSize = bodySize,
+                            color = onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    next != null -> {
+                        val subject = schedule.subjects[next.subject]
+                        val entry = layout?.entries?.firstOrNull { it.id == next.slot }
+                        Box(
+                            Modifier.size(dotSize)
+                                .background(parseSubjectColor(subject?.color), CircleShape),
+                        )
+                        Text("下一节", fontSize = bodySize, fontWeight = FontWeight.Bold)
+                        BannerDescription(
+                            text = listOfNotNull(
+                                next.slotName,
+                                subject?.name ?: next.subject,
+                                entry?.start?.let { "$it 开始" },
+                            ).joinToString(" · "),
+                            fontSize = bodySize,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    else -> {
+                        Text(
+                            "今天没有课了",
+                            fontSize = bodySize,
+                            color = onSurfaceVariant,
+                        )
+                    }
+                }
             }
-        } else {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(Modifier.size(9.dp).background(color, CircleShape))
-                Column {
-                    Text(title, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text(detail, fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+            if (currentBlock != null) {
+                CourseProgressBar(
+                    block = currentBlock,
+                    nowMinutes = nowMinute,
+                    tint = currentTint,
+                    height = if (compact) 6.dp else 8.dp,
+                )
+                Row(Modifier.fillMaxWidth()) {
+                    Text("${currentBlock.start} 上课", fontSize = metaSize, color = onSurfaceVariant)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "已上 ${formatDuration((nowMinute - currentBlock.startMinutes).coerceAtLeast(0))}",
+                        fontSize = metaSize,
+                        color = onSurfaceVariant,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text("${currentBlock.end} 下课", fontSize = metaSize, color = onSurfaceVariant)
+                }
+            } else if (current == null && currentBreak == null && nextBlock != null) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text("${nextBlock.start} 上课", fontSize = metaSize, color = onSurfaceVariant)
+                    Spacer(Modifier.weight(1f))
+                    Text("${nextBlock.end} 下课", fontSize = metaSize, color = onSurfaceVariant)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun BannerDescription(
+    text: String,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = text,
+        fontSize = fontSize,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
+private fun formatDuration(minutes: Int): String {
+    val hours = minutes / 60
+    val rest = minutes % 60
+    if (hours > 0 && rest > 0) return "$hours 小时 $rest 分钟"
+    if (hours > 0) return "$hours 小时"
+    return "$rest 分钟"
 }
 
 /** 阔屏右侧固定的课程详情/规则编辑栏。 */
