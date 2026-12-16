@@ -66,8 +66,7 @@ struct MenuStatusView: View {
                 .font(.title3.bold())
                 .lineLimit(1)
 
-            progressBar(block, now: now, tint: tint)
-
+            CourseProgressBar(block: block, nowMinutes: now, tint: tint)
             HStack {
                 Text(block.start)
                 Spacer()
@@ -88,46 +87,6 @@ struct MenuStatusView: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
-    }
-
-    private func progressBar(_ block: TodayBlock, now: Int, tint: Color) -> some View {
-        let segments = block.segments.isEmpty
-            ? [TodayBlockSegment(id: block.id,
-                                 startMinutes: block.startMinutes,
-                                 endMinutes: block.endMinutes)]
-            : block.segments
-        let total = max(1, block.endMinutes - block.startMinutes)
-
-        return GeometryReader { geometry in
-            HStack(spacing: 3) {
-                ForEach(segments) { segment in
-                    let fraction = CGFloat(segment.endMinutes - segment.startMinutes)
-                        / CGFloat(total)
-                    let width = max(4, geometry.size.width * fraction - 3)
-                    let fill = progress(for: segment, now: now)
-
-                    Capsule()
-                        .fill(tint.opacity(0.18))
-                        .frame(width: width)
-                        .overlay(alignment: .leading) {
-                            GeometryReader { inner in
-                                Capsule()
-                                    .fill(tint)
-                                    .frame(width: inner.size.width * fill)
-                            }
-                        }
-                }
-            }
-            .frame(width: geometry.size.width, alignment: .leading)
-        }
-        .frame(height: 8)
-    }
-
-    private func progress(for segment: TodayBlockSegment, now: Int) -> CGFloat {
-        if now >= segment.endMinutes { return 1 }
-        if now <= segment.startMinutes { return 0 }
-        let duration = max(1, segment.endMinutes - segment.startMinutes)
-        return CGFloat(now - segment.startMinutes) / CGFloat(duration)
     }
 
     private func nextView(_ block: TodayBlock, minutesUntil: Int) -> some View {

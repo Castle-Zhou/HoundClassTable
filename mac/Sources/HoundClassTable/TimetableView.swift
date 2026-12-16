@@ -15,11 +15,46 @@ struct TimetableView: View {
     @State private var showingSubjectManager = false
     @State private var showingTimeLayoutEditor = false
     @State private var showingQuickSchedule = false
+    @State private var hoveredCell: String?
 
     private static let dayKeys = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
     private var todayKey: String {
         ScheduleInstant(date: Date(), timeZone: .current).weekdayKey
+    }
+
+    // MARK: - 视觉基底
+
+    private var canvasColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.094, green: 0.092, blue: 0.110)
+            : Color(red: 0.973, green: 0.965, blue: 0.980)
+    }
+
+    private var panelColor: Color {
+        colorScheme == .dark
+            ? Color(red: 0.125, green: 0.122, blue: 0.145)
+            : .white
+    }
+
+    private var hairlineColor: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.065)
+    }
+
+    private var todayTint: Color {
+        Color.accentColor.opacity(colorScheme == .dark ? 0.14 : 0.07)
+    }
+
+    private var panelStroke: Color {
+        colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)
+    }
+
+    private var panelShadow: Color {
+        colorScheme == .dark ? Color.black.opacity(0.22) : Color.black.opacity(0.05)
+    }
+
+    private var hoverFill: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.035)
     }
 
     var body: some View {
@@ -38,7 +73,9 @@ struct TimetableView: View {
             weekPagerView
         }
         .padding(16)
-        .frame(minWidth: 900, minHeight: 560)
+        .frame(minWidth: 900, maxWidth: .infinity,
+               minHeight: 560, maxHeight: .infinity, alignment: .topLeading)
+        .background(canvasColor)
         .navigationTitle(model.schedule?.meta.name ?? "HoundClassTable")
         .sheet(item: $editingCell) { context in
             CellEditorView(model: model, dayKey: context.dayKey, slotId: context.slotId) { slotId in
@@ -228,82 +265,235 @@ struct TimetableView: View {
     }
 
     private var nowBanner: some View {
-        HStack(spacing: 8) {
-            if let current = model.now?.current {
-                Circle()
-                    .fill(color(for: current).gradient)
-                    .frame(width: 8, height: 8)
-                Text("正在上")
-                    .font(.callout.bold())
-                Text(entryDescription(current, includeTime: true))
-                    .font(.callout)
-            } else if let currentBreak = model.now?.currentBreak {
-                Image(systemName: "cup.and.saucer")
-                    .foregroundStyle(.secondary)
-                Text(currentBreak.displayTitle)
-                    .font(.callout.bold())
-                Text("\(currentBreak.name) · \(currentBreak.start)–\(currentBreak.end)")
-                    .font(.callout)
-            } else if let next = model.now?.next {
-                Image(systemName: "arrow.right.circle")
-                    .foregroundStyle(.secondary)
-                Text("下一节")
-                    .font(.callout.bold())
-                Text(entryDescription(next, includeTime: true))
-                    .font(.callout)
-            } else {
-                Image(systemName: "checkmark.circle")
-                    .foregroundStyle(.secondary)
-                Text("今天没有课了")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+        let now = AppModel.currentMinuteOfDay()
+        let current = model.now?.current
+        let currentBlock = current.flatMap { todayBlock(for: $0) }
+        let currentBreak = model.now?.currentBreak
+        let next = model.now?.next
+        let nextBlock = next.flatMap { todayBlock(for: $0) }
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                if let current, let block = currentBlock {
+                    Circle()
+                        .fill(color(for: current).gradient)
+                        .frame(width: 8, height: 8)
+                    Text("正在上")
+                        .font(.callout.bold())
+                    Text(block.title)
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                    Text(block.subject?.name ?? block.entry.subject)
+                        .font(.callout)
+                    if let location = block.entry.location, !location.isEmpty {
+                        Text(location)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text("还剩 \(formatDuration(max(0, block.endMinutes - now)))")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else if let current {
+                    Circle()
+                        .fill(color(for: current).gradient)
+                        .frame(width: 8, height: 8)
+                    Text("正在上")
+                        .font(.callout.bold())
+                    Text(entryDescription(current, includeTime: true))
+                        .font(.callout)
+                    Spacer()
+                } else if let currentBreak {
+                    Image(systemName: "cup.and.saucer")
+                        .foregroundStyle(.secondary)
+                    Text(currentBreak.displayTitle)
+                        .font(.callout.bold())
+                    Text("\(currentBreak.name) · \(currentBreak.start)–\(currentBreak.end)")
+                        .font(.callout)
+                    Spacer()
+                    if let end = minutesOfDay(currentBreak.end) {
+                        Text("还有 \(formatDuration(max(0, end - now)))")
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let block = nextBlock {
+                    Image(systemName: "arrow.right.circle")
+                        .foregroundStyle(.secondary)
+                    Text("下一节")
+                        .font(.callout.bold())
+                    Text(block.title)
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                    Text(block.subject?.name ?? block.entry.subject)
+                        .font(.callout)
+                    if let location = block.entry.location, !location.isEmpty {
+                        Text(location)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text("还有 \(formatDuration(max(0, block.startMinutes - now)))")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else if let next {
+                    Image(systemName: "arrow.right.circle")
+                        .foregroundStyle(.secondary)
+                    Text("下一节")
+                        .font(.callout.bold())
+                    Text(entryDescription(next, includeTime: true))
+                        .font(.callout)
+                    Spacer()
+                } else {
+                    Image(systemName: "checkmark.circle")
+                        .foregroundStyle(.secondary)
+                    Text("今天没有课了")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
             }
-            Spacer()
+
+            if let block = currentBlock {
+                CourseProgressBar(
+                    block: block,
+                    nowMinutes: now,
+                    tint: color(for: block.entry)
+                )
+                HStack {
+                    Text("\(block.start) 上课")
+                    Spacer()
+                    Text("已上 \(formatDuration(max(0, now - block.startMinutes)))")
+                    Spacer()
+                    Text("\(block.end) 下课")
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+            } else if current == nil, currentBreak == nil, let block = nextBlock {
+                HStack {
+                    Text("\(block.start) 上课")
+                    Spacer()
+                    Text("\(block.end) 下课")
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+        .background(panelColor, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(panelStroke, lineWidth: 1)
+        }
+        .shadow(color: panelShadow, radius: 6, y: 2)
+    }
+
+    private func todayBlock(for entry: ClassEntry) -> TodayBlock? {
+        model.todayBlocks.first { $0.id == entry.blockStart }
+    }
+
+    private func formatDuration(_ minutes: Int) -> String {
+        let hours = minutes / 60
+        let rest = minutes % 60
+        if hours > 0 && rest > 0 { return "\(hours) 小时 \(rest) 分钟" }
+        if hours > 0 { return "\(hours) 小时" }
+        return "\(rest) 分钟"
     }
 
     // MARK: - 网格
 
-    private static let timeColumnWidth: CGFloat = 76
+    private static let timeColumnWidth: CGFloat = 88
     private static let minimumDayWidth: CGFloat = 96
     private static let headerHeight: CGFloat = 64
-    private static let rowHeight: CGFloat = 76
 
-    /// 网格中的一行：当前显示周所有实际使用时间表的 class 时间点并集。
-    private struct GridRow: Identifiable {
-        let id: String
-        let name: String
-        /// 行头显示的默认时间：优先 defaultTimeLayout，否则首个包含该 id 的时间表。
-        let start: String
-        let end: String
+    /// 默认时间表的 class 区间，作为原子时间轴的基准行。
+    private var baseIntervals: [(start: Int, end: Int)] {
+        defaultClassEntries.compactMap { entry -> (start: Int, end: Int)? in
+            guard let start = minutesOfDay(entry.start),
+                  let end = minutesOfDay(entry.end),
+                  start < end
+            else { return nil }
+            return (start: start, end: end)
+        }
     }
 
-    /// 行集合 = 7 天实际使用的时间表中 class 时间点 id 的并集。
-    /// 先按默认时间表的 class 顺序，未出现过的 id 再按天/时间顺序追加。
-    private func gridRows(for week: Int) -> [GridRow] {
-        guard let schedule = model.schedule else { return [] }
-        var rows: [GridRow] = []
-        var seen = Set<String>()
-
-        let defaultEntries = schedule.timeLayouts[schedule.meta.defaultTimeLayout]?.entries ?? []
-        for entry in defaultEntries where entry.type == .`class` {
-            guard seen.insert(entry.id).inserted else { continue }
-            rows.append(GridRow(id: entry.id, name: entry.name, start: entry.start, end: entry.end))
-        }
-
+    /// 当前显示周 7 天实际使用时间表的 class 区间。
+    private func otherIntervals(for week: Int) -> [(start: Int, end: Int)] {
+        var intervals: [(start: Int, end: Int)] = []
         for dayKey in Self.dayKeys {
             guard let layout = model.dayLayout(for: dayKey, week: week) else { continue }
             for entry in layout.entries where entry.type == .`class` {
-                guard seen.insert(entry.id).inserted else { continue }
-                rows.append(GridRow(id: entry.id, name: entry.name,
-                                    start: entry.start, end: entry.end))
+                guard let start = minutesOfDay(entry.start),
+                      let end = minutesOfDay(entry.end),
+                      start < end
+                else { continue }
+                intervals.append((start: start, end: end))
             }
         }
+        return intervals
+    }
 
-        return rows
+    private func makeTimeline(for week: Int) -> GridTimeline {
+        GridTimeline(base: baseIntervals, others: otherIntervals(for: week))
+    }
+
+    /// 默认时间表的 class 时间点，作为左侧时间列与时间提示的参考。
+    private var defaultClassEntries: [Schedule.TimeEntry] {
+        guard let schedule = model.schedule,
+              let layout = schedule.timeLayouts[schedule.meta.defaultTimeLayout]
+        else { return [] }
+        return layout.entries.filter { $0.type == .`class` }
+    }
+
+    private func placement(
+        for entry: Schedule.TimeEntry,
+        in timeline: GridTimeline
+    ) -> GridTimeline.Placement? {
+        guard let start = minutesOfDay(entry.start),
+              let end = minutesOfDay(entry.end)
+        else { return nil }
+        return timeline.placement(start: start, end: end)
+    }
+
+    /// 一个连堂块在时间轴上的完整背景范围（从第一节开始到最后一节结束）。
+    private struct BlockRender: Identifiable {
+        let id: String
+        let tint: Color
+        let isCurrent: Bool
+        let top: CGFloat
+        let height: CGFloat
+    }
+
+    private func currentSlots(dayKey: String, week: Int) -> Set<String> {
+        guard dayKey == todayKey,
+              model.now?.week == week,
+              let current = model.now?.current else { return [] }
+        return Set(model.blockSlots(for: current, dayKey: todayKey, week: week))
+    }
+
+    /// 网格底层：星期列之间的发丝竖线，以及原子时间段的横向行线。
+    private func gridGuides(segments: [GridTimeline.Segment],
+                            contentWidth: CGFloat,
+                            bodyHeight: CGFloat,
+                            dayWidth: CGFloat) -> some View {
+        Canvas { context, size in
+            var guides = Path()
+            for index in 1..<Self.dayKeys.count {
+                let x = Self.timeColumnWidth + CGFloat(index) * dayWidth
+                guides.move(to: CGPoint(x: x, y: 0))
+                guides.addLine(to: CGPoint(x: x, y: size.height))
+            }
+            context.stroke(guides, with: .color(hairlineColor), lineWidth: 1)
+
+            var rows = Path()
+            for (index, segment) in segments.enumerated() where index > 0 {
+                rows.move(to: CGPoint(x: Self.timeColumnWidth, y: segment.top))
+                rows.addLine(to: CGPoint(x: size.width, y: segment.top))
+            }
+            context.stroke(rows, with: .color(hairlineColor), lineWidth: 1)
+        }
+        .frame(width: contentWidth, height: bodyHeight)
+        .allowsHitTesting(false)
     }
 
     /// 三页轮播：左页是上一周、中间是当前周、右页是下一周。
@@ -329,8 +519,13 @@ struct TimetableView: View {
                 pager.updatePageWidth(newWidth)
             }
         }
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(panelColor, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(panelStroke, lineWidth: 1)
+        }
+        .shadow(color: panelShadow, radius: 8, y: 2)
     }
 
     private func weekPage(week: Int?, width: CGFloat, placeholder: String?) -> some View {
@@ -359,7 +554,8 @@ struct TimetableView: View {
         let dayWidth = max(Self.minimumDayWidth,
                            (availableWidth / CGFloat(Self.dayKeys.count)).rounded(.down))
         let contentWidth = Self.timeColumnWidth + dayWidth * CGFloat(Self.dayKeys.count)
-        let rows = gridRows(for: week)
+        let timeline = makeTimeline(for: week)
+        let bodyHeight = max(1, timeline.totalHeight)
 
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -372,14 +568,21 @@ struct TimetableView: View {
             }
             .frame(height: Self.headerHeight)
 
-            HStack(alignment: .top, spacing: 0) {
-                timeColumn(rows: rows)
-                    .frame(width: Self.timeColumnWidth)
-                ForEach(Self.dayKeys, id: \.self) { dayKey in
-                    dayColumn(dayKey: dayKey, rows: rows, week: week)
-                        .frame(width: dayWidth)
+            ZStack(alignment: .topLeading) {
+                gridGuides(segments: timeline.segments, contentWidth: contentWidth,
+                           bodyHeight: bodyHeight, dayWidth: dayWidth)
+                HStack(alignment: .top, spacing: 0) {
+                    timeColumn(timeline: timeline, week: week)
+                        .frame(width: Self.timeColumnWidth, height: bodyHeight,
+                               alignment: .topLeading)
+                    ForEach(Self.dayKeys, id: \.self) { dayKey in
+                        dayColumn(dayKey: dayKey, week: week, timeline: timeline)
+                            .frame(width: dayWidth, height: bodyHeight,
+                                   alignment: .topLeading)
+                    }
                 }
             }
+            .frame(width: contentWidth, height: bodyHeight, alignment: .topLeading)
         }
         .frame(width: contentWidth, alignment: .topLeading)
     }
@@ -388,7 +591,6 @@ struct TimetableView: View {
         Color.clear
             .frame(maxWidth: .infinity)
             .frame(height: Self.headerHeight)
-            .background(.quaternary.opacity(0.4))
             .overlay(alignment: .bottom) { horizontalDivider }
     }
 
@@ -434,7 +636,7 @@ struct TimetableView: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: Self.headerHeight)
-        .background(.quaternary.opacity(isToday ? 0.9 : 0.4))
+        .background(isToday ? todayTint : Color.clear)
         .overlay(alignment: .leading) { verticalDivider }
         .overlay(alignment: .bottom) { horizontalDivider }
         .contentShape(Rectangle())
@@ -487,98 +689,171 @@ struct TimetableView: View {
         return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
-    private func timeColumn(rows: [GridRow]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(rows) { row in
-                timeCell(row)
+    private func timeColumn(timeline: GridTimeline, week: Int) -> some View {
+        // 左栏显示“今天这个星期几”在显示周实际生效的作息；
+        // 今天的节次跨原子行时合并成一块，不在今天作息里的行留空。
+        let todayEntries = model.dayLayout(for: todayKey, week: week)?
+            .entries.filter { $0.type == .`class` } ?? []
+        return ZStack(alignment: .topLeading) {
+            ForEach(todayEntries, id: \.id) { entry in
+                if let placement = placement(for: entry, in: timeline) {
+                    periodTimeLabel(entry)
+                        .frame(width: Self.timeColumnWidth, alignment: .topTrailing)
+                        .offset(y: placement.top)
+                }
             }
         }
-    }
-
-    private func timeCell(_ row: GridRow) -> some View {
-        VStack(spacing: 2) {
-            Text(row.name)
-                .font(.caption.bold())
-            Text("\(row.start)–\(row.end)")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+        .frame(width: Self.timeColumnWidth, height: timeline.totalHeight, alignment: .topLeading)
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(hairlineColor).frame(width: 1)
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: Self.rowHeight)
-        .background(.quaternary.opacity(0.4))
-        .overlay(alignment: .bottom) { horizontalDivider }
     }
 
-    private func dayColumn(dayKey: String, rows: [GridRow], week: Int) -> some View {
-        VStack(spacing: 0) {
-            ForEach(rows) { row in
-                classCell(dayKey: dayKey, row: row, week: week)
+    private func periodTimeLabel(_ entry: Schedule.TimeEntry) -> some View {
+        HStack(alignment: .top, spacing: 5) {
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(entry.name)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text("\(entry.start)–\(entry.end)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Circle()
+                .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.78 : 0.62))
+                .frame(width: 5, height: 5)
+                .padding(.top, 3)
+        }
+        .padding(.trailing, 7)
+        .padding(.top, 5)
+    }
+
+    private func dayColumn(dayKey: String, week: Int, timeline: GridTimeline) -> some View {
+        let entries = model.dayLayout(for: dayKey, week: week)?
+            .entries.filter { $0.type == .`class` } ?? []
+        let activeSlots = currentSlots(dayKey: dayKey, week: week)
+        let blocks: [BlockRender] = entries.compactMap { entry in
+            guard let resolved = model.entry(dayKey: dayKey, slotId: entry.id, week: week),
+                  resolved.blockStart == entry.id,
+                  let first = placement(for: entry, in: timeline),
+                  let lastSlot = model.blockSlots(for: resolved, dayKey: dayKey, week: week).last,
+                  let lastEntry = entries.first(where: { $0.id == lastSlot }),
+                  let last = placement(for: lastEntry, in: timeline)
+            else { return nil }
+            let bottom = last.top + last.height
+            return BlockRender(
+                id: resolved.blockStart,
+                tint: color(for: resolved),
+                isCurrent: activeSlots.contains(resolved.blockStart),
+                top: first.top,
+                height: max(1, bottom - first.top)
+            )
+        }
+        return ZStack(alignment: .topLeading) {
+            ForEach(blocks) { block in
+                blockBackground(block, dayKey: dayKey)
+            }
+            ForEach(entries, id: \.id) { entry in
+                if let placement = placement(for: entry, in: timeline) {
+                    let key = "\(dayKey)-\(entry.id)"
+                    classCell(dayKey: dayKey, entry: entry, week: week,
+                              activeSlots: activeSlots,
+                              isHovered: hoveredCell == key,
+                              onHover: { hovering in
+                                  if hovering {
+                                      hoveredCell = key
+                                  } else if hoveredCell == key {
+                                      hoveredCell = nil
+                                  }
+                              })
+                        .frame(height: max(1, placement.height))
+                        .offset(y: placement.top)
+                }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func classCell(dayKey: String, row: GridRow, week: Int) -> some View {
-        let slotEntry = model.timeEntry(slotId: row.id, dayKey: dayKey, week: week)
-        let availableEntry = slotEntry?.type == .`class` ? slotEntry : nil
-        let resolved = availableEntry == nil
-            ? nil
-            : model.entry(dayKey: dayKey, slotId: row.id, week: week)
+    /// 连堂块无论中间隔多久都画成一块：从第一节顶部一直覆盖到最后一节底部。
+    private func blockBackground(_ block: BlockRender, dayKey: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let fill = block.isCurrent
+            ? block.tint
+            : blended(block.tint, over: panelColor, alpha: colorScheme == .dark ? 0.24 : 0.16)
+        return ZStack(alignment: .leading) {
+            Rectangle()
+                .fill(fill)
+            if !block.isCurrent {
+                Rectangle()
+                    .fill(block.tint)
+                    .frame(width: 4)
+            }
+        }
+        .clipShape(shape)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: block.height)
+        .overlay {
+            if !block.isCurrent {
+                shape.stroke(block.tint.opacity(0.20), lineWidth: 1)
+            }
+        }
+        .offset(y: block.top)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            NSApp.activate(ignoringOtherApps: true)
+            editingCell = CellEditContext(dayKey: dayKey, slotId: block.id)
+        }
+    }
+
+    private func classCell(dayKey: String,
+                           entry: Schedule.TimeEntry,
+                           week: Int,
+                           activeSlots: Set<String>,
+                           isHovered: Bool,
+                           onHover: @escaping (Bool) -> Void) -> some View {
+        let resolved = model.entry(dayKey: dayKey, slotId: entry.id, week: week)
         let blockSlots = resolved.map { model.blockSlots(for: $0, dayKey: dayKey, week: week) } ?? []
-        let isBlockStart = blockSlots.first == row.id
-        let isBlockEnd = blockSlots.last == row.id
+        let isBlockStart = blockSlots.first == entry.id
         let tint = resolved.map { color(for: $0) } ?? .gray
         // 连堂块内任意一节都编辑块起点；空单元格编辑自身。
-        let editSlotId = resolved?.blockStart ?? row.id
+        let editSlotId = resolved?.blockStart ?? entry.id
 
-        // 当天这节的作息与行头的默认时间不同时，标出当天自己的时间。
-        let dayTimeLabel = availableEntry.map { "\($0.start)–\($0.end)" }
-        let showsTimeHint = availableEntry.map { $0.start != row.start || $0.end != row.end } ?? false
+        // 当天这节的作息与默认时间表不同时，标出当天自己的时间。
+        let dayTimeLabel = "\(entry.start)–\(entry.end)"
+        let defaultEntry = defaultClassEntries.first { $0.id == entry.id }
+        let showsTimeHint = defaultEntry.map {
+            $0.start != entry.start || $0.end != entry.end
+        } ?? true
 
-        // 只有块起点显示科目内容；块内后续行只保留连续背景
+        // 只有块起点显示科目内容；块内后续节只保留背景与时间提示。
         let showsContent = resolved != nil && isBlockStart
 
-        let topRadius: CGFloat = isBlockStart ? 8 : 0
-        let bottomRadius: CGFloat = isBlockEnd ? 8 : 0
-        let shape = UnevenRoundedRectangle(topLeadingRadius: topRadius,
-                                           bottomLeadingRadius: bottomRadius,
-                                           bottomTrailingRadius: bottomRadius,
-                                           topTrailingRadius: topRadius)
-
-        let currentSlots: [String] = {
-            guard dayKey == todayKey,
-                  model.now?.week == week,
-                  let current = model.now?.current else { return [] }
-            return model.blockSlots(for: current, dayKey: todayKey, week: week)
-        }()
-        let isCurrent = currentSlots.contains(row.id)
+        let isCurrent = activeSlots.contains(entry.id)
         // 当前课：整块填充科目色（与左侧竖条一致），用对比色文字；其余课程保持浅底 + 竖条。
         let foreground = isCurrent ? contrastingTextColor(for: tint) : Color.primary
         let secondary = isCurrent ? foreground.opacity(0.78) : Color.secondary
 
         return ZStack(alignment: .topLeading) {
             if let resolved {
-                // 背景与左侧色条作为整体裁剪，四条圆角由同一个形状决定。
-                ZStack(alignment: .leading) {
-                    Rectangle()
-                        .fill(isCurrent ? tint : tint.opacity(colorScheme == .dark ? 0.24 : 0.16))
-                    if !isCurrent {
-                        Rectangle()
-                            .fill(tint)
-                            .frame(width: 4)
-                    }
-                }
-                .clipShape(shape)
                 if showsContent {
-                    subjectContent(resolved, foreground: foreground, secondary: secondary)
-                        .padding(.leading, 11)
-                        .padding(7)
+                    subjectContent(
+                        resolved,
+                        periodTitle: model.blockTitle(for: resolved, dayKey: dayKey, week: week),
+                        foreground: foreground,
+                        secondary: secondary
+                    )
+                    .padding(.leading, 11)
+                    .padding(7)
                 }
-            } else {
-                Rectangle()
-                    .fill(.background.opacity(0.35))
+            } else if isHovered {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(hoverFill)
+                    .padding(3)
             }
 
-            if showsTimeHint, let dayTimeLabel {
+            if showsTimeHint {
                 Text(dayTimeLabel)
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(resolved == nil ? Color.secondary : secondary)
@@ -588,19 +863,9 @@ struct TimetableView: View {
                     .allowsHitTesting(false)
             }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: Self.rowHeight)
-        .overlay(alignment: .bottom) {
-            if resolved == nil || isBlockEnd {
-                horizontalDivider
-            }
-        }
-        .overlay(alignment: .leading) {
-            if resolved == nil {
-                verticalDivider
-            }
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
+        .onHover(perform: onHover)
         .onTapGesture {
             // SwiftPM 直接启动时窗口可能不是 key window，先激活再开 sheet。
             NSApp.activate(ignoringOtherApps: true)
@@ -617,11 +882,30 @@ struct TimetableView: View {
         return luminance > 0.6 ? .black : .white
     }
 
+    /// 把半透明强调色预混到卡片底色上，得到不透明色，避免网格导线透出来。
+    private func blended(_ foreground: Color, over background: Color, alpha: CGFloat) -> Color {
+        guard let fg = NSColor(foreground).usingColorSpace(.sRGB),
+              let bg = NSColor(background).usingColorSpace(.sRGB)
+        else { return foreground }
+        let a = min(max(alpha, 0), 1)
+        return Color(
+            red: fg.redComponent * a + bg.redComponent * (1 - a),
+            green: fg.greenComponent * a + bg.greenComponent * (1 - a),
+            blue: fg.blueComponent * a + bg.blueComponent * (1 - a),
+            opacity: 1
+        )
+    }
+
     private func subjectContent(_ entry: ClassEntry,
+                                periodTitle: String,
                                 foreground: Color,
                                 secondary: Color) -> some View {
         let subject = model.subject(for: entry)
         return VStack(alignment: .leading, spacing: 3) {
+            Text(periodTitle)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(secondary)
+                .lineLimit(1)
             Text(subject?.name ?? entry.subject)
                 .font(.callout.bold())
                 .foregroundStyle(foreground)
@@ -646,13 +930,13 @@ struct TimetableView: View {
     /// 当前课高亮整个连堂块：上下边只画在块的首尾，左右边每行连续。
     private var horizontalDivider: some View {
         Rectangle()
-            .fill(.quaternary.opacity(0.7))
+            .fill(hairlineColor)
             .frame(height: 1)
     }
 
     private var verticalDivider: some View {
         Rectangle()
-            .fill(.quaternary.opacity(0.7))
+            .fill(hairlineColor)
             .frame(width: 1)
     }
 
