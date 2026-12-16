@@ -77,6 +77,17 @@ public struct WebDAVClient: Sendable {
         }
     }
 
+    /// 删除远端文件；不存在（404）视为成功。
+    public func delete() async throws {
+        let (data, response) = try await send(method: "DELETE", url: try remoteURL())
+        switch response.statusCode {
+        case 200, 202, 204, 404:
+            return
+        default:
+            throw statusError(response, data: data)
+        }
+    }
+
     /// 按 remotePath 的目录层级逐级 MKCOL；已存在（405）视为成功。
     public func ensureParentDirectories() async throws {
         let components = normalizedRemotePath.split(separator: "/").dropLast()

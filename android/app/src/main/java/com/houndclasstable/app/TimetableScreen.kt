@@ -65,10 +65,20 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.houndclasstable.core.Evaluation
 import com.houndclasstable.core.Rule
 import com.houndclasstable.core.Schedule
+import com.houndclasstable.core.ScheduleLibraryEntry
 import com.houndclasstable.core.blockSlots
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 private data class CellTarget(val dayKey: String, val slotId: String)
+
+private sealed interface PendingScheduleAction {
+    data class Switch(val entry: ScheduleLibraryEntry) : PendingScheduleAction
+    data class Import(val fileName: String, val text: String) : PendingScheduleAction
+    data class Delete(
+        val entry: ScheduleLibraryEntry,
+        val deleteCloud: Boolean,
+    ) : PendingScheduleAction
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,6 +97,11 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
     var showSubjects by remember { mutableStateOf(false) }
     var showTimeLayouts by remember { mutableStateOf(false) }
     var showSync by remember { mutableStateOf(false) }
+    var showSchedules by remember { mutableStateOf(false) }
+    var pendingScheduleAction by remember { mutableStateOf<PendingScheduleAction?>(null) }
+    var pendingDeleteSchedule by remember { mutableStateOf<ScheduleLibraryEntry?>(null) }
+    var scheduleError by remember { mutableStateOf<String?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
     var confirmReload by remember { mutableStateOf(false) }
     var isEditing by rememberSaveable { mutableStateOf(false) }
     var detailTarget by remember { mutableStateOf<CellTarget?>(null) }
@@ -120,9 +135,46 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
         }
     }
 
+    fun applyScheduleAction(action: PendingScheduleAction, discardChanges: Boolean) {
+        if (action is PendingScheduleAction.Delete) {
+            viewModel.deleteSchedule(action.entry.id, action.deleteCloud, discardChanges) { error ->
+                if (error != null) scheduleError = error
+            }
+            return
+        }
+        val error = when (action) {
+            is PendingScheduleAction.Switch ->
+                viewModel.switchSchedule(action.entry.id, discardChanges)
+            is PendingScheduleAction.Import ->
+                viewModel.importSchedule(action.fileName, action.text, discardChanges)
+            is PendingScheduleAction.Delete -> null
+        }
+        if (error != null) {
+            scheduleError = error
+        } else {
+            showSchedules = false
+        }
+    }
+
+    fun requestScheduleSwitch(entry: ScheduleLibraryEntry) {
+        val action = PendingScheduleAction.Switch(entry)
+        if (state.isDirty) pendingScheduleAction = action else applyScheduleAction(action, false)
+    }
+
+    fun requestScheduleImport(fileName: String, text: String) {
+        val action = PendingScheduleAction.Import(fileName, text)
+        if (state.isDirty) pendingScheduleAction = action else applyScheduleAction(action, false)
+    }
+
+    fun requestDeleteSchedule(entry: ScheduleLibraryEntry) {
+        pendingDeleteSchedule = entry
+    }
+
     val hasOverlay = cellTarget != null || dayLayoutKey != null ||
         detailTarget != null || dayDetailKey != null ||
-        showSubjects || showTimeLayouts || showSync || confirmReload ||
+        showSubjects || showTimeLayouts || showSync || showSchedules ||
+        pendingScheduleAction != null || pendingDeleteSchedule != null ||
+        scheduleError != null || confirmDiscard || confirmReload ||
         exitDialog || pendingCellChange != null || discardPaneDialog ||
         state.pendingSaveConflict || state.syncConflict
     BackHandler(enabled = isEditing && !hasOverlay) {
@@ -231,6 +283,10 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
                         }
                         if (isEditing) {
                             TextButton(
+                                onClick = { confirmDiscard = true },
+                                enabled = state.isDirty && !state.saving,
+                            ) { Text("放弃") }
+                            TextButton(
                                 onClick = { viewModel.save() },
                                 enabled = state.isDirty && !state.saving,
                             ) { Text("保存") }
@@ -262,6 +318,9 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
                                         menuOpen = false; showTimeLayouts = true
                                     })
                                 }
+                                DropdownMenuItem(text = { Text("课表…") }, onClick = {
+                                    menuOpen = false; showSchedules = true
+                                })
                                 DropdownMenuItem(text = { Text("立即同步") }, onClick = {
                                     menuOpen = false; viewModel.syncNow()
                                 })
@@ -489,9 +548,120 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
             syncing = state.syncing,
             status = state.syncStatus,
             syncError = state.syncError,
+            scheduleName = state.schedule?.meta?.name ?: "",
             onDismiss = { showSync = false },
             onSave = viewModel::saveSyncSettings,
             onSync = { force -> viewModel.syncNow(force) },
+        )
+    }
+
+    if (showSchedules) {
+        ScheduleLibrarySheet(
+            entries = state.schedules,
+            activeId = state.activeScheduleId,
+            onDismiss = { showSchedules = false },
+            onSelect = ::requestScheduleSwitch,
+            onImport = ::requestScheduleImport,
+            onDelete = ::requestDeleteSchedule,
+            textForExport = { entry -> viewModel.exportText(entry.id) },
+            onError = { scheduleError = it },
+        )
+    }
+
+    pendingDeleteSchedule?.let { entry ->
+        val cloudConfigured = viewModel.hasCloudSync(entry.id)
+        val beginDelete: (Boolean) -> Unit = { deleteCloud ->
+            pendingDeleteSchedule = null
+            val action = PendingScheduleAction.Delete(entry, deleteCloud)
+            if (state.isDirty && entry.id == state.activeScheduleId) {
+                pendingScheduleAction = action
+            } else {
+                applyScheduleAction(action, discardChanges = false)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteSchedule = null },
+            title = { Text("删除课表") },
+            text = {
+                Text(
+                    if (cloudConfigured) {
+                        "确定删除「${entry.name}」吗？这份课表已配置 WebDAV 同步，可以同时删除云端文件。"
+                    } else {
+                        "确定删除「${entry.name}」吗？本地文件会被删除，且不可恢复。"
+                    }
+                )
+            },
+            confirmButton = {
+                Row {
+                    if (cloudConfigured) {
+                        TextButton(onClick = { beginDelete(true) }) { Text("同时删除云端") }
+                    }
+                    TextButton(onClick = { beginDelete(false) }) {
+                        Text(if (cloudConfigured) "仅删除本地" else "删除")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteSchedule = null }) { Text("取消") }
+            },
+        )
+    }
+
+    pendingScheduleAction?.let { action ->
+        AlertDialog(
+            onDismissRequest = { pendingScheduleAction = null },
+            title = {
+                Text(if (action is PendingScheduleAction.Delete) "删除课表" else "切换课表")
+            },
+            text = { Text("当前课表有未保存的修改。继续操作前要保存吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = action
+                    pendingScheduleAction = null
+                    viewModel.save {
+                        applyScheduleAction(target, discardChanges = false)
+                    }
+                }) { Text("保存并继续") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        pendingScheduleAction = null
+                        applyScheduleAction(action, discardChanges = true)
+                    }) { Text("丢弃修改") }
+                    TextButton(onClick = { pendingScheduleAction = null }) { Text("取消") }
+                }
+            },
+        )
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("放弃修改") },
+            text = { Text("将丢弃当前未保存的修改，恢复为磁盘上的课表。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    paneDirty = false
+                    paneEditing = false
+                    viewModel.reload()
+                }) { Text("放弃修改") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) { Text("取消") }
+            },
+        )
+    }
+
+    scheduleError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { scheduleError = null },
+            title = { Text("课表操作失败") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { scheduleError = null }) { Text("好") }
+            },
         )
     }
 

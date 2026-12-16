@@ -107,6 +107,22 @@ public struct ScheduleSyncService: Sendable {
         }
     }
 
+    /// 删除远端同步文件并清空同步基线；远端不存在视为成功。
+    public func deleteRemote() async throws {
+        var settings = try settingsStore.load()
+        guard settings.isConfigured else { throw SyncError.notConfigured }
+        let password = try resolvedPassword(settings: settings)
+        guard let password, !password.isEmpty else { throw SyncError.missingPassword }
+        let client = WebDAVClient(server: settings.server,
+                                  remotePath: settings.normalizedRemotePath,
+                                  username: settings.username,
+                                  password: password,
+                                  transport: transport)
+        try await client.delete()
+        settings.lastSyncedHash = nil
+        try settingsStore.save(settings)
+    }
+
     /// 配置里保存失败时不阻塞同步；钥匙串不可用时才由调用方决定是否提示。
     private func resolvedPassword(settings: SyncSettings) throws -> String? {
         if let stored = try passwordStore.password(server: settings.server,

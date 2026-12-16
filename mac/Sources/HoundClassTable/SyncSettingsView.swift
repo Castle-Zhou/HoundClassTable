@@ -5,12 +5,18 @@ import SwiftUI
 struct SyncSettingsView: View {
     @ObservedObject var controller: SyncController
 
+    private var subtitle: String {
+        let name = controller.scheduleName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = name.isEmpty ? "" : "当前课表：\(name)。"
+        return prefix + "每份课表有独立的同步配置，同步单元是整份课表文件；冲突时不会自动覆盖任何一边。"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("WebDAV 同步")
                     .font(.title3.bold())
-                Text("同步单元是整个 schedule.jsonc。冲突时不会自动覆盖任何一边。")
+                Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -108,6 +108,17 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(try context.settingsStore.load().lastSyncedHash, syncHash(scheduleA))
     }
 
+    func testDeleteRemoteClearsStorageAndBaseline() async throws {
+        let context = try makeContext(local: scheduleA,
+                                      remote: scheduleA,
+                                      baseline: syncHash(scheduleA))
+        try await context.service.deleteRemote()
+
+        XCTAssertNil(context.server.remoteText)
+        XCTAssertNil(try context.settingsStore.load().lastSyncedHash)
+        XCTAssertTrue(context.server.log.contains { $0.hasPrefix("DELETE ") && $0.hasSuffix("HoundClassTable/schedule.jsonc") })
+    }
+
     func testDownloadWhenRemoteChanged() async throws {
         let context = try makeContext(local: scheduleA,
                                       remote: scheduleB,
@@ -368,6 +379,9 @@ private final class FakeWebDAVServer: WebDAVTransport, @unchecked Sendable {
             return (Data(), response(201, url: url))
         case "MKCOL":
             return (Data(), response(405, url: url))
+        case "DELETE":
+            storage = nil
+            return (Data(), response(204, url: url))
         default:
             return (Data(), response(405, url: url))
         }

@@ -20,6 +20,15 @@
 
 macOS App、`houndctl`、桌面端 `houndctl` 与 Android App 都实现 2、3 两条；CLI 显式参数优先。
 
+## 多课表
+
+macOS App 与 Android App 支持在本地保存并切换多份课表，所有课表地位相同：
+
+- 默认课表位于默认路径 `schedule.jsonc`，与 CLI 兼容；通过界面导入的课表保存在同目录的 `schedules/<文件名>.jsonc`。导入前按 `format.md` 校验，重名时追加序号。
+- 当前选中的课表记录在同目录的 `active-schedule.txt`（相对库根目录的路径）；记录缺失或指向不存在的文件时使用列表第一份。删除当前课表后回退到剩余课表的第一份，至少保留一份课表。
+- 界面支持导入、切换、导出为 `.jsonc` 文件以及删除课表；删除已配置同步的课表时询问是否同时删除云端文件。
+- 每份课表有独立的 WebDAV 同步配置，均可同步到云端；同步配置随当前选中的课表切换。
+
 ## 首次启动
 
 - 父目录不存在时创建。
@@ -60,7 +69,7 @@ macOS App、`houndctl`、桌面端 `houndctl` 与 Android App 都实现 2、3 �
 
 ### 本地配置
 
-同步配置保存在课表文件同目录的 `sync.jsonc`，不参与同步：
+每份课表有独立的同步配置文件，不参与同步：默认 `schedule.jsonc` 使用同目录的 `sync.jsonc`（兼容旧配置），其他课表使用同目录 `sync/<课表文件名>.jsonc`：
 
 ```jsonc
 {
@@ -88,7 +97,7 @@ macOS App、`houndctl`、桌面端 `houndctl` 与 Android App 都实现 2、3 �
 
 - 只同步一个文件；目录不存在时按 `remotePath` 逐级 `MKCOL`。
 - 使用 HTTP Basic 认证，请求带 `User-Agent: HoundClassTable/<version>`。
-- 上传使用 `PUT`，下载使用 `GET`；不依赖服务器是否返回 ETag。
+- 上传使用 `PUT`，下载使用 `GET`；删除课表时可选同时删除 `remotePath`（`DELETE`，远端不存在视为成功）；不依赖服务器是否返回 ETag。
 
 ### 冲突算法
 

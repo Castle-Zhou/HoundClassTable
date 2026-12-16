@@ -41,6 +41,7 @@ fun SyncSettingsSheet(
     syncing: Boolean,
     status: String?,
     syncError: String?,
+    scheduleName: String = "",
     onDismiss: () -> Unit,
     onSave: (SyncSettings, String) -> String?,
     onSync: (SyncForce) -> String?,
@@ -69,8 +70,15 @@ fun SyncSettingsSheet(
                 .padding(horizontal = 18.dp, vertical = 8.dp),
         ) {
             Text("WebDAV 同步", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("同步单元是整个 schedule.jsonc；冲突时不会自动覆盖任何一边。",
-                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                buildString {
+                    val name = scheduleName.trim()
+                    if (name.isNotEmpty()) append("当前课表：$name。")
+                    append("每份课表有独立的同步配置，同步单元是整份课表文件；冲突时不会自动覆盖任何一边。")
+                },
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text("建议使用 HTTPS；HTTP 仅建议在可信局域网使用。",
                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 

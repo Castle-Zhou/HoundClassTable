@@ -8,6 +8,8 @@ import com.houndclasstable.core.Evaluation
 import com.houndclasstable.core.Schedule
 import com.houndclasstable.core.ScheduleEditor
 import com.houndclasstable.core.ScheduleFileStore
+import com.houndclasstable.core.ScheduleLibrary
+import com.houndclasstable.core.ScheduleLibraryEntry
 import com.houndclasstable.core.ScheduleSyncService
 import com.houndclasstable.core.Subject
 import com.houndclasstable.core.SyncErrorKind
@@ -54,6 +56,8 @@ data class ScheduleUiState(
     val syncStatus: String? = null,
     val syncError: String? = null,
     val syncConflict: Boolean = false,
+    val schedules: List<ScheduleLibraryEntry> = emptyList(),
+    val activeScheduleId: String = "",
 ) {
     val currentWeek: Int get() = evaluation?.week ?: displayWeek
 }
@@ -65,8 +69,10 @@ data class ScheduleUiState(
 class ScheduleViewModel(application: Application) : AndroidViewModel(application) {
 
     private val filesDir = application.filesDir.toPath()
-    val scheduleStore = ScheduleFileStore(defaultSchedulePath(filesDir))
-    val settingsStore = SyncSettingsStore(defaultSyncSettingsPath(scheduleStore.path))
+    private val library = ScheduleLibrary(defaultSchedulePath(filesDir))
+    private val defaultStore = ScheduleFileStore(defaultSchedulePath(filesDir))
+    private var scheduleStore = defaultStore
+    private var settingsStore = SyncSettingsStore(library.syncSettingsPath(defaultStore.path))
     private val secretStore = SecretStore(application)
 
     private val _state = MutableStateFlow(ScheduleUiState())
@@ -77,6 +83,9 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
 
     init {
         ensureSample()
+        val active = library.activeEntry()
+        scheduleStore = ScheduleFileStore(active.path)
+        settingsStore = SyncSettingsStore(library.syncSettingsPath(active.path))
         loadFromDisk(force = true)
         loadSyncSettings()
         viewModelScope.launch {
@@ -90,7 +99,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
     // MARK: - 加载与时间
 
     private fun ensureSample() {
-        if (java.nio.file.Files.exists(scheduleStore.path)) return
+        if (library.entries().isNotEmpty()) return
         var text = getApplication<Application>().assets
             .open("schedule.jsonc")
             .bufferedReader(Charsets.UTF_8)
@@ -103,7 +112,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             Regex("\"semesterStart\"\\s*:\\s*\"[^\"]*\""),
             "\"semesterStart\": \"$currentMonday\"",
         )
-        scheduleStore.save(text)
+        defaultStore.save(text)
     }
 
     /** 回到前台时调用；有未保存修改时不覆盖内存。 */
@@ -147,9 +156,175 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                     saveError = null,
                 )
             }
+            refreshSchedules()
         } catch (error: Exception) {
             _state.update { it.copy(loadError = error.message ?: "无法加载课表") }
         }
+    }
+
+    private fun refreshSchedules() {
+        val entries = runCatching { library.entries() }.getOrDefault(emptyList())
+        val active = runCatching { library.activeEntry() }.getOrNull()
+        _state.update {
+            it.copy(
+                schedules = entries,
+                activeScheduleId = active?.id ?: it.activeScheduleId,
+            )
+        }
+    }
+
+    /** 切换当前加载的课表；有未保存修改且未明确丢弃时返回错误。 */
+    fun switchSchedule(id: String, discardChanges: Boolean = false): String? {
+        val snapshot = _state.value
+        if (snapshot.saving || snapshot.syncing) return "请稍候"
+        if (snapshot.isDirty && !discardChanges) return "有未保存的修改"
+        if (id == snapshot.activeScheduleId) return null
+        val entry = snapshot.schedules.firstOrNull { it.id == id } ?: return "找不到课表"
+        return try {
+            library.setActive(entry.id)
+            scheduleStore = ScheduleFileStore(entry.path)
+            settingsStore = SyncSettingsStore(library.syncSettingsPath(entry.path))
+            loadedText = null
+            _state.update {
+                it.copy(
+                    pendingSaveConflict = false,
+                    saveError = null,
+                    syncConflict = false,
+                    syncError = null,
+                    syncStatus = null,
+                )
+            }
+            loadFromDisk(force = true)
+            refreshSchedules()
+            loadSyncSettings()
+            _state.value.loadError
+        } catch (error: Exception) {
+            error.message ?: "切换课表失败"
+        }
+    }
+
+    /** 校验并导入课表文件，成功后自动切换到导入的课表。 */
+    fun importSchedule(fileName: String, text: String, discardChanges: Boolean = false): String? {
+        val snapshot = _state.value
+        if (snapshot.saving || snapshot.syncing) return "请稍候"
+        if (snapshot.isDirty && !discardChanges) return "有未保存的修改"
+        val entry = try {
+            library.importSchedule(fileName, text)
+        } catch (error: Exception) {
+            return error.message ?: "导入课表失败"
+        }
+        refreshSchedules()
+        return switchSchedule(entry.id, discardChanges = true)
+    }
+
+    /** 删除课表；可选择同时删除云端文件，至少保留一份课表。 */
+    fun deleteSchedule(
+        id: String,
+        deleteCloud: Boolean,
+        discardChanges: Boolean,
+        onResult: (String?) -> Unit = {},
+    ) {
+        val snapshot = _state.value
+        if (snapshot.saving || snapshot.syncing) {
+            onResult("请稍候")
+            return
+        }
+        val entry = snapshot.schedules.firstOrNull { it.id == id }
+        if (entry == null) {
+            onResult("找不到课表")
+            return
+        }
+        if (snapshot.schedules.size <= 1) {
+            onResult("至少保留一份课表")
+            return
+        }
+        val deletingActive = id == snapshot.activeScheduleId
+        if (deletingActive && snapshot.isDirty && !discardChanges) {
+            onResult("有未保存的修改")
+            return
+        }
+        val entrySettingsStore = SyncSettingsStore(library.syncSettingsPath(entry.path))
+        val entrySettings = runCatching { entrySettingsStore.load() }.getOrNull()
+        if (deleteCloud) {
+            if (entrySettings == null || !entrySettings.isConfigured) {
+                onResult("当前课表尚未配置 WebDAV 同步")
+                return
+            }
+            val password = runCatching {
+                secretStore.password(entrySettings.server, entrySettings.username)
+            }.getOrNull().orEmpty()
+            if (password.isEmpty()) {
+                onResult("缺少 WebDAV 密码")
+                return
+            }
+        }
+
+        viewModelScope.launch {
+            if (deleteCloud && entrySettings != null) {
+                val password = runCatching {
+                    secretStore.password(entrySettings.server, entrySettings.username)
+                }.getOrNull().orEmpty()
+                val failure = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ScheduleSyncService(
+                            scheduleStore = ScheduleFileStore(entry.path),
+                            settingsStore = entrySettingsStore,
+                            passwordProvider = { password },
+                        ).deleteRemote()
+                    }.exceptionOrNull()
+                }
+                if (failure != null) {
+                    onResult(failure.message ?: "删除云端课表失败")
+                    return@launch
+                }
+            }
+            val error = try {
+                val stillActive = id == _state.value.activeScheduleId
+                library.deleteSchedule(id)
+                library.deleteSyncSettings(entry.path)
+                if (stillActive) {
+                    val next = library.activeEntry()
+                    scheduleStore = ScheduleFileStore(next.path)
+                    settingsStore = SyncSettingsStore(library.syncSettingsPath(next.path))
+                    loadedText = null
+                    _state.update {
+                        it.copy(
+                            pendingSaveConflict = false,
+                            saveError = null,
+                            syncConflict = false,
+                            syncError = null,
+                            syncStatus = null,
+                        )
+                    }
+                    loadFromDisk(force = true)
+                    loadSyncSettings()
+                }
+                refreshSchedules()
+                _state.value.loadError
+            } catch (error: Exception) {
+                error.message ?: "删除课表失败"
+            }
+            onResult(error)
+        }
+    }
+
+    /** 某份课表是否已配置 WebDAV 同步。 */
+    fun hasCloudSync(id: String): Boolean {
+        val entry = _state.value.schedules.firstOrNull { it.id == id } ?: return false
+        val settings = runCatching {
+            SyncSettingsStore(library.syncSettingsPath(entry.path)).load()
+        }.getOrNull() ?: return false
+        return settings.isConfigured
+    }
+
+    /** 导出指定课表的文本；当前课表使用内存内容，其他课表使用磁盘文本。 */
+    fun exportText(id: String): String? {
+        val snapshot = _state.value
+        if (id == snapshot.activeScheduleId) {
+            snapshot.schedule?.let { return serializeSchedule(it) }
+        }
+        val entry = snapshot.schedules.firstOrNull { it.id == id } ?: return null
+        return runCatching { ScheduleFileStore(entry.path).readText() }.getOrNull()
     }
 
     private fun refreshNow() {
@@ -209,7 +384,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
 
     // MARK: - 保存
 
-    fun save() {
+    fun save(onSaved: (() -> Unit)? = null) {
         val schedule = _state.value.schedule ?: return
         if (saveInFlight) return
         saveInFlight = true
@@ -243,6 +418,8 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                                 saveError = null,
                             )
                         }
+                        refreshSchedules()
+                        onSaved?.invoke()
                         autoSyncAfterSave()
                     }
                 }
@@ -368,6 +545,8 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             return message
         }
 
+        val currentStore = scheduleStore
+        val currentSettingsStore = settingsStore
         _state.update {
             it.copy(syncing = true, syncError = null, syncConflict = false,
                 syncStatus = "同步中…")
@@ -376,8 +555,8 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     ScheduleSyncService(
-                        scheduleStore = scheduleStore,
-                        settingsStore = settingsStore,
+                        scheduleStore = currentStore,
+                        settingsStore = currentSettingsStore,
                         passwordProvider = { snapshot.syncPassword },
                     ).sync(force)
                 }

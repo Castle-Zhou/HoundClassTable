@@ -12,30 +12,38 @@ final class SyncController: ObservableObject {
     @Published private(set) var statusText = "未同步"
     @Published private(set) var conflictPending = false
     @Published private(set) var errorText: String?
+    /// 当前同步配置所属的课表名。
+    @Published private(set) var scheduleName = ""
 
     private weak var model: AppModel?
-    private let scheduleStore: ScheduleFileStore
-    private let settingsStore: SyncSettingsStore
     private let passwordStore: KeychainPasswordStore
+
+    private var scheduleStore: ScheduleFileStore? {
+        model.map { ScheduleFileStore(url: $0.fileURL) }
+    }
+
+    private var settingsStore: SyncSettingsStore? {
+        model.map { SyncSettingsStore(url: $0.syncSettingsURL) }
+    }
 
     init(model: AppModel) {
         self.model = model
-        scheduleStore = ScheduleFileStore(url: model.fileURL)
-        settingsStore = SyncSettingsStore(
-            url: resolveSyncSettingsURL(scheduleURL: model.fileURL)
-        )
         passwordStore = KeychainPasswordStore()
-        settings = (try? settingsStore.load()) ?? SyncSettings()
+        let store = SyncSettingsStore(url: model.syncSettingsURL)
+        settings = (try? store.load()) ?? SyncSettings()
         password = (try? passwordStore.password(server: settings.server,
                                                 username: settings.username)) ?? ""
+        scheduleName = model.schedule?.meta.name ?? ""
     }
 
-    /// 重新读取配置文件与钥匙串；用于打开设置窗口时同步外部修改。
+    /// 重新读取配置文件与钥匙串；用于打开设置窗口或切换课表时同步外部修改。
     func reloadSettings() {
+        guard let model, let settingsStore else { return }
         do {
             settings = try settingsStore.load()
             password = try passwordStore.password(server: settings.server,
                                                   username: settings.username) ?? ""
+            scheduleName = model.schedule?.meta.name ?? ""
             errorText = nil
         } catch {
             errorText = error.localizedDescription
@@ -63,6 +71,10 @@ final class SyncController: ObservableObject {
         settings.server = server
         settings.username = username
         settings.remotePath = remotePath
+        guard let settingsStore else {
+            errorText = "课表尚未加载"
+            return false
+        }
         do {
             // 配置未变时保留磁盘上的同步基线；服务器或远端路径变化后旧基线失效。
             let disk = try settingsStore.load()
@@ -85,11 +97,13 @@ final class SyncController: ObservableObject {
     /// 手动或自动同步。冲突只标记状态，绝不自动覆盖任何一边。
     func syncNow(force: SyncForce = .none) async {
         guard !isSyncing else { return }
-        guard !(model?.isDirty ?? false) else {
+        guard let model else { return }
+        guard !model.isDirty else {
             errorText = "有未保存的修改，请先保存课表"
             return
         }
         guard saveSettings() else { return }
+        guard let scheduleStore, let settingsStore else { return }
 
         isSyncing = true
         conflictPending = false
@@ -109,7 +123,7 @@ final class SyncController: ObservableObject {
             case .uploaded:
                 statusText = "已上传"
             case .downloaded:
-                model?.reloadDiscardingChanges()
+                model.reloadDiscardingChanges()
                 statusText = "已下载远端课表"
             }
         } catch let error as SyncError where error == .conflict {

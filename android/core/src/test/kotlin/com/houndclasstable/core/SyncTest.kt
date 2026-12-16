@@ -115,6 +115,18 @@ class SyncTest {
     }
 
     @Test
+    fun `delete remote clears cloud file and baseline`() {
+        val context = makeContext(local = scheduleA, remote = scheduleA,
+            baseline = syncHash(scheduleA))
+
+        context.service.deleteRemote()
+
+        assertNull(context.server.remote)
+        assertNull(context.settingsStore.load().lastSyncedHash)
+        assertTrue(context.server.log.any { it.startsWith("DELETE ") && it.endsWith("HoundClassTable/schedule.jsonc") })
+    }
+
+    @Test
     fun `noop when already in sync`() {
         val context = makeContext(local = scheduleA, remote = scheduleA,
             baseline = syncHash(scheduleA))
@@ -336,6 +348,10 @@ class SyncTest {
                     WebDAVResponse(201)
                 }
                 "MKCOL" -> WebDAVResponse(405)
+                "DELETE" -> {
+                    remote = null
+                    WebDAVResponse(204)
+                }
                 else -> WebDAVResponse(405)
             }
         }

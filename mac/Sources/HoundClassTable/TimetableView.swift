@@ -15,6 +15,8 @@ struct TimetableView: View {
     @State private var showingSubjectManager = false
     @State private var showingTimeLayoutEditor = false
     @State private var showingQuickSchedule = false
+    @State private var showingScheduleLibrary = false
+    @State private var confirmingDiscard = false
     @State private var hoveredCell: String?
 
     private static let dayKeys = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -85,6 +87,15 @@ struct TimetableView: View {
         .sheet(item: $editingDayLayout) { context in
             DayLayoutEditorView(model: model, dayKey: context.dayKey, week: context.week)
         }
+        .confirmationDialog("放弃修改", isPresented: $confirmingDiscard,
+                            titleVisibility: .visible) {
+            Button("放弃修改", role: .destructive) {
+                model.reloadDiscardingChanges()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将丢弃当前未保存的修改，恢复为磁盘上的课表。")
+        }
         .alert("文件已在磁盘上修改", isPresented: saveConflictBinding) {
             Button("覆盖保存", role: .destructive) { model.forceSave() }
             Button("重新加载") { model.reloadDiscardingChanges() }
@@ -152,6 +163,27 @@ struct TimetableView: View {
                 .buttonStyle(.bordered)
                 .disabled(true)
                 .help("没有未保存的修改")
+            }
+
+            if model.isDirty {
+                Button {
+                    confirmingDiscard = true
+                } label: {
+                    Label("放弃", systemImage: "arrow.uturn.backward")
+                }
+                .buttonStyle(.bordered)
+                .help("丢弃未保存的修改，恢复为磁盘上的课表")
+            }
+
+            Button {
+                showingScheduleLibrary = true
+            } label: {
+                Label("课表", systemImage: "rectangle.stack")
+            }
+            .buttonStyle(.bordered)
+            .help("切换或导入课表")
+            .sheet(isPresented: $showingScheduleLibrary) {
+                ScheduleLibraryView(model: model)
             }
 
             Button {

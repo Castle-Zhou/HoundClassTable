@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// 唯一的课表主窗口。关闭后保留实例，菜单栏可以再次打开同一个窗口。
@@ -7,6 +8,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     private let model: AppModel
     private let weekPager: WeekPager
     private var window: NSWindow?
+    private var cancellables = Set<AnyCancellable>()
 
     /// 触控板横向滑动切周：手势事件直接驱动三页轮播。
     private var weekSwipeMonitor: Any?
@@ -16,6 +18,14 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         self.model = model
         self.weekPager = WeekPager(model: model)
         super.init()
+        model.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.window?.title = self?.model.schedule?.meta.name ?? "HoundClassTable"
+                }
+            }
+            .store(in: &cancellables)
     }
 
     /// 从菜单栏打开：若窗口不存在则创建，然后切到当前 Space 并置顶。

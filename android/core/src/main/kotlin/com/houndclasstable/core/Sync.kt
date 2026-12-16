@@ -190,6 +190,17 @@ class WebDAVClient(
         if (status !in 200..299) throw serverError(status, body)
     }
 
+    /** 删除远端文件；不存在（404）视为成功。 */
+    fun delete() {
+        val (body, status) = send("DELETE", remoteURL())
+        when (status) {
+            in 200..299, 404 -> Unit
+            401, 403 -> throw SyncException(SyncErrorKind.UNAUTHORIZED,
+                "WebDAV 认证失败，请检查用户名与密码")
+            else -> throw serverError(status, body)
+        }
+    }
+
     fun ensureParentDirectories() {
         val components = normalizedRemotePath.split('/')
             .filter { it.isNotEmpty() }
@@ -295,6 +306,28 @@ class ScheduleSyncService(
     private val passwordProvider: () -> String?,
     private val transport: WebDAVTransport = OkHttpWebDAVTransport(),
 ) {
+    /** 删除远端同步文件并清空同步基线；远端不存在视为成功。 */
+    fun deleteRemote() {
+        val settings = settingsStore.load()
+        if (!settings.isConfigured) {
+            throw SyncException(SyncErrorKind.NOT_CONFIGURED, "尚未配置 WebDAV 同步")
+        }
+        val password = passwordProvider()
+        if (password.isNullOrEmpty()) {
+            throw SyncException(SyncErrorKind.MISSING_PASSWORD,
+                "缺少 WebDAV 密码，请在同步设置中填写")
+        }
+        val client = WebDAVClient(
+            server = settings.server,
+            remotePath = settings.normalizedRemotePath,
+            username = settings.username,
+            password = password,
+            transport = transport,
+        )
+        client.delete()
+        settingsStore.save(settings.copy(lastSyncedHash = null))
+    }
+
     fun sync(force: SyncForce = SyncForce.NONE): SyncResult {
         var settings = settingsStore.load()
         if (!settings.isConfigured) {

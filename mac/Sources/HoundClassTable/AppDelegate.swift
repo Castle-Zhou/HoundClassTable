@@ -47,6 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.onDidSave = { [weak syncController] in
             syncController?.autoSyncAfterSave()
         }
+        model.onActiveScheduleChanged = { [weak syncController] in
+            syncController?.reloadSettings()
+        }
         self.model = model
         self.webService = webService
         self.mainWindow = mainWindow

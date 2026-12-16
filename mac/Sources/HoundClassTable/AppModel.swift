@@ -33,12 +33,21 @@ enum BarPhase {
     case finished
 }
 
-/// 课表尚未加载时的编辑失败原因。
+/// 课表操作失败原因。
 enum AppModelError: LocalizedError {
     case scheduleNotLoaded
+    case unsavedChanges
+    case scheduleNotFound
 
     var errorDescription: String? {
-        "课表尚未加载，无法编辑"
+        switch self {
+        case .scheduleNotLoaded:
+            return "课表尚未加载，无法编辑"
+        case .unsavedChanges:
+            return "有未保存的修改，请先保存或丢弃后再切换课表"
+        case .scheduleNotFound:
+            return "找不到课表"
+        }
     }
 }
 
@@ -51,6 +60,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var loadError: String?
     /// 当前时刻的周次、当前课、当前休息时段与下一课。
     @Published private(set) var now: NowResult?
+    /// 本地多课表库中的全部课表。
+    @Published private(set) var scheduleEntries: [ScheduleLibraryEntry] = []
+    /// 当前加载的课表 id。
+    @Published private(set) var activeScheduleID: String = ""
     /// 界面正在展示的周次。
     @Published private(set) var displayWeek: Int = 1
     /// 是否让 displayWeek 自动跟随当前周次。
@@ -64,14 +77,22 @@ final class AppModel: ObservableObject {
     /// 保存时发现磁盘文本与加载基线不一致，等待用户决定如何处理。
     @Published private(set) var pendingSaveConflict = false
 
-    let fileURL: URL
+    @Published private(set) var fileURL: URL
+    private let library: ScheduleLibrary
+
+    /// 课表库根目录。
+    var libraryRootURL: URL { library.root }
+    /// 当前课表独立的同步配置路径。
+    var syncSettingsURL: URL { library.syncSettingsURL(for: fileURL) }
 
     /// 保存成功后调用；用于触发自动同步等副作用。
     var onDidSave: (() -> Void)?
+    /// 切换或删除当前课表后调用；用于刷新同步配置。
+    var onActiveScheduleChanged: (() -> Void)?
     /// 当前课/下一节或今日课程变化后调用；用于同步菜单栏项宽度。
     var onLayoutChanged: (() -> Void)?
 
-    private let fileStore: ScheduleFileStore
+    private var fileStore: ScheduleFileStore
     /// 最近一次成功加载或保存时的文件文本，用于判断磁盘是否被外部修改。
     private var loadedText: String?
 
@@ -82,20 +103,126 @@ final class AppModel: ObservableObject {
     private var reloadAttempt = 0
 
     init() {
-        let url = resolveScheduleURL()
-        fileURL = url
-        fileStore = ScheduleFileStore(url: url)
-        ensureFileExists()
+        let defaultURL = resolveScheduleURL()
+        let library = ScheduleLibrary(defaultURL: defaultURL)
+        self.library = library
+        if library.entries().isEmpty {
+            let store = ScheduleFileStore(url: defaultURL)
+            try? store.save(text: Self.sampleScheduleText() ?? Self.fallbackSchedule)
+        }
+        let active = library.activeEntry()
+        fileURL = active.url
+        activeScheduleID = active.id
+        fileStore = ScheduleFileStore(url: active.url)
         reload()
+        refreshScheduleEntries()
         startWatching()
         startTicking()
     }
 
-    // MARK: - 首次启动
+    // MARK: - 多课表
 
-    private func ensureFileExists() {
-        guard !FileManager.default.fileExists(atPath: fileURL.path) else { return }
-        try? fileStore.save(text: Self.sampleScheduleText() ?? Self.fallbackSchedule)
+    /// 刷新课表列表与当前选中项；解析失败的文件用文件名兜底。
+    private func refreshScheduleEntries() {
+        scheduleEntries = library.entries()
+        let current = fileURL.standardizedFileURL
+        activeScheduleID = scheduleEntries.first {
+            $0.url.standardizedFileURL == current
+        }?.id ?? library.activeEntry().id
+    }
+
+    /// 切换当前加载的课表；有未保存修改时抛错且不切换。
+    func switchSchedule(id: String) throws {
+        guard !isDirty else { throw AppModelError.unsavedChanges }
+        guard let entry = library.entry(id: id) else {
+            throw AppModelError.scheduleNotFound
+        }
+        guard entry.id != activeScheduleID else { return }
+        try library.setActive(id: entry.id)
+        activeScheduleID = entry.id
+        fileURL = entry.url
+        fileStore = ScheduleFileStore(url: entry.url)
+        loadedText = nil
+        schedule = nil
+        isDirty = false
+        pendingSaveConflict = false
+        externalChangeDetected = false
+        saveError = nil
+        loadError = nil
+        followsCurrentWeek = true
+        restartWatchers()
+        reload()
+        refreshScheduleEntries()
+        onActiveScheduleChanged?()
+    }
+
+    /// 从外部文件导入课表并切换到它；有未保存修改或内容非法时抛错。
+    @discardableResult
+    func importSchedule(from url: URL) throws -> ScheduleLibraryEntry {
+        guard !isDirty else { throw AppModelError.unsavedChanges }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+        }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            throw ScheduleLibraryError.invalidUTF8(url: url)
+        }
+        let entry = try library.importSchedule(sourceName: url.lastPathComponent, text: text)
+        try switchSchedule(id: entry.id)
+        refreshScheduleEntries()
+        return entry
+    }
+
+    /// 某份课表是否已配置 WebDAV 同步。
+    func hasCloudSync(id: String) -> Bool {
+        guard let entry = library.entry(id: id) else { return false }
+        let store = SyncSettingsStore(url: library.syncSettingsURL(for: entry.url))
+        return (try? store.load())?.isConfigured ?? false
+    }
+
+    /// 删除课表；可选择同时删除远端文件，至少保留一份课表。
+    func deleteSchedule(id: String, deleteCloud: Bool) async throws {
+        guard let entry = library.entry(id: id) else {
+            throw AppModelError.scheduleNotFound
+        }
+        let entries = library.entries()
+        guard entries.count > 1 else {
+            throw ScheduleLibraryError.cannotDeleteLastSchedule
+        }
+        if id == activeScheduleID, isDirty {
+            throw AppModelError.unsavedChanges
+        }
+        if deleteCloud {
+            let service = ScheduleSyncService(
+                scheduleStore: ScheduleFileStore(url: entry.url),
+                settingsStore: SyncSettingsStore(url: library.syncSettingsURL(for: entry.url)),
+                passwordStore: KeychainPasswordStore()
+            )
+            try await service.deleteRemote()
+        }
+        if id == activeScheduleID, let next = entries.first(where: { $0.id != id }) {
+            try switchSchedule(id: next.id)
+        }
+        try library.deleteSchedule(id: id)
+        library.deleteSyncSettings(for: entry.url)
+        refreshScheduleEntries()
+        onActiveScheduleChanged?()
+    }
+
+    /// 导出指定课表；当前课表使用内存内容，其他课表使用磁盘文本。
+    func exportSchedule(id: String, to url: URL) throws {
+        guard library.entry(id: id) != nil else {
+            throw AppModelError.scheduleNotFound
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+        }
+        if id == activeScheduleID, let schedule {
+            try ScheduleFileStore(url: url).save(text: serializeSchedule(schedule))
+        } else {
+            try library.exportSchedule(id: id, to: url)
+        }
     }
 
     private static func sampleScheduleText() -> String? {
@@ -156,6 +283,7 @@ final class AppModel: ObservableObject {
             loadError = nil
             reloadAttempt = 0
             restartFileWatcher()
+            refreshScheduleEntries()
             refreshNow()
         } catch {
             if reloadAttempt <= 1 {
@@ -559,6 +687,7 @@ final class AppModel: ObservableObject {
             externalChangeDetected = false
             pendingSaveConflict = false
             saveError = nil
+            refreshScheduleEntries()
             refreshNow()
             onDidSave?()
         } catch {
@@ -579,6 +708,7 @@ final class AppModel: ObservableObject {
             loadError = nil
             reloadAttempt = 0
             restartFileWatcher()
+            refreshScheduleEntries()
             refreshNow()
         } catch {
             loadError = "无法加载课表：\(error.localizedDescription)"
@@ -637,6 +767,14 @@ final class AppModel: ObservableObject {
 
     private func restartFileWatcher() {
         startFileWatcher()
+    }
+
+    private func restartWatchers() {
+        fileWatcher?.cancel()
+        fileWatcher = nil
+        directoryWatcher?.cancel()
+        directoryWatcher = nil
+        startWatching()
     }
 
     /// 150ms 防抖，避免一次保存触发多次读取。
