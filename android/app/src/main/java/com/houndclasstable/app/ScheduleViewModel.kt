@@ -41,6 +41,8 @@ data class ScheduleUiState(
     val followsCurrentWeek: Boolean = true,
     val maxWeek: Int = 1,
     val todayKey: String = "mon",
+    /** 当前时刻的分钟数，独立于 evaluation 变化，用于驱动“还剩 N 分钟”刷新。 */
+    val nowMinute: Int = 0,
     val isDirty: Boolean = false,
     val saving: Boolean = false,
     val loadError: String? = null,
@@ -128,7 +130,8 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             }
             val schedule = Schedule.parse(text)
             loadedText = text
-            val now = currentAndNext(schedule, OffsetDateTime.now())
+            val nowTime = OffsetDateTime.now()
+            val now = currentAndNext(schedule, nowTime)
             val maxWeek = computeMaxWeek(schedule, now.week)
             _state.update {
                 it.copy(
@@ -138,6 +141,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                     followsCurrentWeek = true,
                     maxWeek = maxWeek,
                     todayKey = todayKey(),
+                    nowMinute = nowTime.hour * 60 + nowTime.minute,
                     isDirty = false,
                     loadError = null,
                     saveError = null,
@@ -150,7 +154,8 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
 
     private fun refreshNow() {
         val schedule = _state.value.schedule ?: return
-        val now = currentAndNext(schedule, OffsetDateTime.now())
+        val nowTime = OffsetDateTime.now()
+        val now = currentAndNext(schedule, nowTime)
         val maxWeek = computeMaxWeek(schedule, now.week)
         _state.update {
             val week = if (it.followsCurrentWeek) {
@@ -163,6 +168,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                 displayWeek = week,
                 maxWeek = maxWeek,
                 todayKey = todayKey(),
+                nowMinute = nowTime.hour * 60 + nowTime.minute,
             )
         }
     }

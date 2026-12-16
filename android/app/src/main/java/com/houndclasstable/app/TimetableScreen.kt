@@ -64,7 +64,6 @@ import com.houndclasstable.core.Evaluation
 import com.houndclasstable.core.Rule
 import com.houndclasstable.core.Schedule
 import com.houndclasstable.core.blockSlots
-import java.time.OffsetDateTime
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 private data class CellTarget(val dayKey: String, val slotId: String)
@@ -337,7 +336,12 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
                 }
                 Row(Modifier.fillMaxSize()) {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        NowBanner(schedule, state.evaluation, compact = isLandscape)
+                        NowBanner(
+                            schedule,
+                            state.evaluation,
+                            compact = isLandscape,
+                            nowMinute = state.nowMinute,
+                        )
                         Spacer(Modifier.height(if (isLandscape) 4.dp else 6.dp))
                         WeekPagerContent(
                             state = state,
@@ -718,12 +722,16 @@ private fun WeekPagerContent(
 }
 
 @Composable
-private fun NowBanner(schedule: Schedule, evaluation: Evaluation?, compact: Boolean) {
+private fun NowBanner(
+    schedule: Schedule,
+    evaluation: Evaluation?,
+    compact: Boolean,
+    nowMinute: Int,
+) {
     if (evaluation == null) return
     val current = evaluation.current
     val currentBreak = evaluation.currentBreak
     val next = evaluation.next
-    val nowMinute = OffsetDateTime.now().let { it.hour * 60 + it.minute }
     val dayKey = DAY_KEYS.getOrElse(java.time.LocalDate.now().dayOfWeek.value - 1) { "mon" }
     val layout = com.houndclasstable.core.dayLayout(schedule, dayKey, evaluation.week)
 
