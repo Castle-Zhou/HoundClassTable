@@ -18,13 +18,13 @@ final class GridTimelineTests: XCTestCase {
         (1270, 1315), // p11 21:10–21:55
     ]
 
-    func testRegularKeepsShortBreaksCompactAndInsertsLongGaps() throws {
+    func testRegularCompressesAllBreaks() throws {
         let timeline = GridTimeline(base: regular, others: [])
         XCTAssertEqual(timeline.segments.count, 11)
-        // 5/15 分钟课间高度为 0；午餐 155 分钟、晚餐 95 分钟各 8pt。
-        XCTAssertEqual(timeline.totalHeight, CGFloat(11 * 76 + 16), accuracy: 0.001)
+        // 所有间隔都压缩为 0，避免午休等长间隔出现空白带。
+        XCTAssertEqual(timeline.totalHeight, CGFloat(11 * 76), accuracy: 0.001)
         let p5 = try XCTUnwrap(timeline.placement(start: 870, end: 915))
-        XCTAssertEqual(p5.top, 312, accuracy: 0.001)
+        XCTAssertEqual(p5.top, 304, accuracy: 0.001)
         XCTAssertEqual(p5.height, 76, accuracy: 0.001)
     }
 
@@ -32,13 +32,13 @@ final class GridTimelineTests: XCTestCase {
         let customP4 = (745, 790) // 12:25–13:10
         let timeline = GridTimeline(base: regular, others: [customP4])
         XCTAssertEqual(timeline.segments.count, 12)
-        XCTAssertEqual(timeline.totalHeight, CGFloat(12 * 76 + 24), accuracy: 0.001)
+        XCTAssertEqual(timeline.totalHeight, CGFloat(12 * 76), accuracy: 0.001)
         let p4 = try XCTUnwrap(timeline.placement(start: 670, end: 715))
         let custom = try XCTUnwrap(timeline.placement(start: 745, end: 790))
         let p5 = try XCTUnwrap(timeline.placement(start: 870, end: 915))
         XCTAssertEqual(p4.top, 228, accuracy: 0.001)
-        XCTAssertEqual(custom.top, 312, accuracy: 0.001)
-        XCTAssertEqual(p5.top, 396, accuracy: 0.001)
+        XCTAssertEqual(custom.top, 304, accuracy: 0.001)
+        XCTAssertEqual(p5.top, 380, accuracy: 0.001)
     }
 
     func testUserExampleAtomicSegmentsAndCrossBlockSpans() throws {

@@ -27,13 +27,13 @@ struct TimetableView: View {
 
     private var canvasColor: Color {
         colorScheme == .dark
-            ? Color(red: 0.094, green: 0.092, blue: 0.110)
-            : Color(red: 0.973, green: 0.965, blue: 0.980)
+            ? Color(red: 0.094, green: 0.094, blue: 0.094)
+            : Color(red: 0.965, green: 0.965, blue: 0.965)
     }
 
     private var panelColor: Color {
         colorScheme == .dark
-            ? Color(red: 0.125, green: 0.122, blue: 0.145)
+            ? Color(red: 0.137, green: 0.137, blue: 0.137)
             : .white
     }
 
@@ -710,21 +710,15 @@ struct TimetableView: View {
     }
 
     private func periodTimeLabel(_ entry: Schedule.TimeEntry) -> some View {
-        HStack(alignment: .top, spacing: 5) {
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(entry.name)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text("\(entry.start)–\(entry.end)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Circle()
-                .fill(Color.accentColor.opacity(colorScheme == .dark ? 0.78 : 0.62))
-                .frame(width: 5, height: 5)
-                .padding(.top, 3)
+        VStack(alignment: .trailing, spacing: 1) {
+            Text(entry.name)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Text("\(entry.start)–\(entry.end)")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
         .padding(.trailing, 7)
         .padding(.top, 5)
@@ -751,6 +745,7 @@ struct TimetableView: View {
                 height: max(1, bottom - first.top)
             )
         }
+        let hintSlots = timeHintSlots(entries: entries, dayKey: dayKey, week: week)
         return ZStack(alignment: .topLeading) {
             ForEach(blocks) { block in
                 blockBackground(block, dayKey: dayKey)
@@ -760,6 +755,7 @@ struct TimetableView: View {
                     let key = "\(dayKey)-\(entry.id)"
                     classCell(dayKey: dayKey, entry: entry, week: week,
                               activeSlots: activeSlots,
+                              timeHint: hintSlots[entry.id],
                               isHovered: hoveredCell == key,
                               onHover: { hovering in
                                   if hovering {
@@ -794,11 +790,6 @@ struct TimetableView: View {
         .clipShape(shape)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: block.height)
-        .overlay {
-            if !block.isCurrent {
-                shape.stroke(block.tint.opacity(0.20), lineWidth: 1)
-            }
-        }
         .offset(y: block.top)
         .contentShape(Rectangle())
         .onTapGesture {
@@ -807,10 +798,36 @@ struct TimetableView: View {
         }
     }
 
+    /// 合并后的连堂块只在最后一段标一次整块的起止时间；时间与默认时间表相同则不标。
+    private func timeHintSlots(entries: [Schedule.TimeEntry],
+                               dayKey: String,
+                               week: Int) -> [String: String] {
+        var hints: [String: String] = [:]
+        for entry in entries {
+            guard let resolved = model.entry(dayKey: dayKey, slotId: entry.id, week: week),
+                  resolved.blockStart == entry.id
+            else { continue }
+            let slots = model.blockSlots(for: resolved, dayKey: dayKey, week: week)
+            let blockEntries = slots.compactMap { id in entries.first { $0.id == id } }
+            guard let first = blockEntries.first, let last = blockEntries.last else { continue }
+            let differs = blockEntries.contains { item in
+                guard let def = defaultClassEntries.first(where: { $0.id == item.id }) else {
+                    return true
+                }
+                return def.start != item.start || def.end != item.end
+            }
+            if differs {
+                hints[last.id] = "\(first.start)–\(last.end)"
+            }
+        }
+        return hints
+    }
+
     private func classCell(dayKey: String,
                            entry: Schedule.TimeEntry,
                            week: Int,
                            activeSlots: Set<String>,
+                           timeHint: String?,
                            isHovered: Bool,
                            onHover: @escaping (Bool) -> Void) -> some View {
         let resolved = model.entry(dayKey: dayKey, slotId: entry.id, week: week)
@@ -820,14 +837,7 @@ struct TimetableView: View {
         // 连堂块内任意一节都编辑块起点；空单元格编辑自身。
         let editSlotId = resolved?.blockStart ?? entry.id
 
-        // 当天这节的作息与默认时间表不同时，标出当天自己的时间。
-        let dayTimeLabel = "\(entry.start)–\(entry.end)"
-        let defaultEntry = defaultClassEntries.first { $0.id == entry.id }
-        let showsTimeHint = defaultEntry.map {
-            $0.start != entry.start || $0.end != entry.end
-        } ?? true
-
-        // 只有块起点显示科目内容；块内后续节只保留背景与时间提示。
+        // 只有块起点显示科目内容；块内后续节只保留背景。
         let showsContent = resolved != nil && isBlockStart
 
         let isCurrent = activeSlots.contains(entry.id)
@@ -853,8 +863,8 @@ struct TimetableView: View {
                     .padding(3)
             }
 
-            if showsTimeHint {
-                Text(dayTimeLabel)
+            if let timeHint {
+                Text(timeHint)
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(resolved == nil ? Color.secondary : secondary)
                     .padding(4)

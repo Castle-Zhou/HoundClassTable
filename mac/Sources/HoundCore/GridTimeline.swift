@@ -22,9 +22,6 @@ public struct GridTimeline: Equatable {
     public static let rowHeight: CGFloat = 76
     public static let referenceClassMinutes: CGFloat = 45
     public static let minimumSegmentHeight: CGFloat = 40
-    /// 超过这个分钟数的间隔才显示视觉空隙，避免小课间把连堂拆开。
-    public static let longGapThresholdMinutes = 20
-    public static let longGapHeight: CGFloat = 8
 
     public let segments: [Segment]
     public let totalHeight: CGFloat
@@ -92,13 +89,7 @@ public struct GridTimeline: Equatable {
 
         var segments: [Segment] = []
         var top: CGFloat = 0
-        for (index, interval) in unique.enumerated() {
-            if index > 0 {
-                let gap = interval.start - unique[index - 1].end
-                if gap > Self.longGapThresholdMinutes {
-                    top += Self.longGapHeight
-                }
-            }
+        for interval in unique {
             let duration = CGFloat(interval.end - interval.start)
             let height = max(Self.minimumSegmentHeight,
                              duration * Self.rowHeight / Self.referenceClassMinutes)
