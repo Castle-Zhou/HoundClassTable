@@ -16,7 +16,24 @@ const WEEK_DAYS: DayKey[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 /** 内嵌 Web 服务的课表接口（标准 JSON）；App 未运行时回退到构建产物内的示例数据。 */
 const API_URL = "/api/schedule";
+const SCHEDULES_URL = "/api/schedules";
 const MOCK_URL = "/university.schedule.jsonc";
+
+interface ScheduleSummary {
+  id: string;
+  name: string;
+  semesterStart?: string | null;
+  active: boolean;
+}
+
+interface LoadedSchedule {
+  schedule: Schedule;
+  live: boolean;
+  summaries: ScheduleSummary[];
+  selectedId: string | null;
+}
+
+let scheduleSummaries: ScheduleSummary[] = [];
 
 function el(tag: string, className?: string, text?: string): HTMLElement {
   const e = document.createElement(tag);
@@ -29,20 +46,62 @@ function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+async function fetchScheduleSummaries(): Promise<ScheduleSummary[]> {
+  const res = await fetch(SCHEDULES_URL);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const raw = (await res.json()) as unknown;
+  if (!Array.isArray(raw)) throw new Error("课表列表格式非法");
+  return raw
+    .filter((item): item is ScheduleSummary =>
+      item !== null && typeof item === "object"
+      && typeof (item as ScheduleSummary).id === "string"
+      && typeof (item as ScheduleSummary).name === "string")
+    .map((item) => ({
+      id: item.id,
+      name: item.name,
+      semesterStart: typeof item.semesterStart === "string" ? item.semesterStart : null,
+      active: item.active === true,
+    }));
+}
+
+async function fetchSchedule(id: string | null): Promise<Schedule> {
+  const url = id ? `${API_URL}?id=${encodeURIComponent(id)}` : API_URL;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return parseSchedule(await res.text());
+}
+
 /**
- * 加载课表：优先请求本机 App 的 `/api/schedule`，成功即视为实时数据；
+ * 加载课表：优先请求本机 App 的课表列表与指定课表，成功即视为实时数据；
  * 网络错误、非 2xx 或响应无法解析时回退到 `/university.schedule.jsonc`（JSONC 示例）。
  */
-export async function loadSchedule(): Promise<{ schedule: Schedule; live: boolean }> {
+export async function loadSchedule(): Promise<LoadedSchedule> {
   try {
-    const res = await fetch(API_URL);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return { schedule: parseSchedule(await res.text()), live: true };
+    let summaries: ScheduleSummary[] = [];
+    let selectedId: string | null = null;
+    try {
+      summaries = await fetchScheduleSummaries();
+      const requested = new URLSearchParams(window.location.search).get("schedule");
+      const selected = summaries.find((item) => item.id === requested)
+        ?? summaries.find((item) => item.active)
+        ?? summaries[0]
+        ?? null;
+      selectedId = selected?.id ?? null;
+    } catch {
+      // 旧版服务没有 /api/schedules，继续尝试 /api/schedule。
+    }
+    const schedule = await fetchSchedule(selectedId);
+    return { schedule, live: true, summaries, selectedId };
   } catch (apiErr) {
     try {
       const res = await fetch(MOCK_URL);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return { schedule: parseSchedule(await res.text()), live: false };
+      return {
+        schedule: parseSchedule(await res.text()),
+        live: false,
+        summaries: [],
+        selectedId: null,
+      };
     } catch (mockErr) {
       throw new Error(
         `实时接口不可用（${describeError(apiErr)}），示例数据也加载失败（${describeError(mockErr)}）`,
@@ -51,7 +110,21 @@ export async function loadSchedule(): Promise<{ schedule: Schedule; live: boolea
   }
 }
 
-function render(schedule: Schedule, now: Date, live: boolean): void {
+async function switchSchedule(id: string): Promise<void> {
+  const app = document.getElementById("app");
+  try {
+    const schedule = await fetchSchedule(id);
+    const params = new URLSearchParams(window.location.search);
+    params.set("schedule", id);
+    window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+    render({ schedule, live: true, summaries: scheduleSummaries, selectedId: id }, new Date());
+  } catch (err) {
+    if (app) app.textContent = `课表加载失败：${describeError(err)}`;
+  }
+}
+
+function render(loaded: LoadedSchedule, now: Date): void {
+  const { schedule, live, summaries, selectedId } = loaded;
   const app = document.getElementById("app");
   if (!app) return;
   app.textContent = "";
@@ -67,11 +140,26 @@ function render(schedule: Schedule, now: Date, live: boolean): void {
     live ? "实时数据" : "示例数据",
   );
   sourceBadge.title = live ? "来自本机 HoundClassTable 服务" : "未连接本机服务，展示内置示例课表";
+  const title = el("h1", "title", schedule.meta.name);
   header.append(
-    el("h1", "title", schedule.meta.name),
+    title,
     el("span", "week-badge", `第 ${week} 周`),
     sourceBadge,
   );
+  if (live && summaries.length > 1) {
+    const select = document.createElement("select");
+    select.className = "schedule-select";
+    select.setAttribute("aria-label", "选择课表");
+    summaries.forEach((item) => {
+      const option = document.createElement("option");
+      option.value = item.id;
+      option.textContent = item.active ? `${item.name}（本机当前）` : item.name;
+      if (item.id === selectedId) option.selected = true;
+      select.append(option);
+    });
+    select.addEventListener("change", () => { void switchSchedule(select.value); });
+    header.append(select);
+  }
   if (currentBreak) header.append(el("span", "break-badge", `${currentBreak.name}中`));
   app.append(header);
 
@@ -137,8 +225,9 @@ async function main(): Promise<void> {
   const app = document.getElementById("app");
   if (!app) return;
   try {
-    const { schedule, live } = await loadSchedule();
-    render(schedule, new Date(), live);
+    const loaded = await loadSchedule();
+    scheduleSummaries = loaded.summaries;
+    render(loaded, new Date());
   } catch (err) {
     app.textContent = `课表加载失败：${describeError(err)}`;
   }

@@ -149,7 +149,7 @@ houndctl sync [schedule.jsonc] [--settings <sync.jsonc>] \
 macOS App 已实现（`HoundWeb` 库 + App 层 `WebServiceController`），API 契约见 [`api.md`](api.md)。
 
 - 固定监听 `127.0.0.1:8787`（仅回环），无鉴权、只读。端口被占用时只报错并在菜单栏显示原因，不自动换端口，不影响 App 其他功能。
-- 提供 `GET /api/schedule`、`GET /api/now`、`GET /api/health`；其他方法返回 405。
+- 提供 `GET /api/schedules`、`GET /api/schedule`、`GET /api/now`、`GET /api/health`；其他方法返回 405。只读页面可通过课表列表只读切换查看本地其他课表。
 - 每次请求读取当前内存课表，App 内保存或外部改动重载后无需重启服务。
 - 静态资源来自 `shared/web` 的构建产物（Vite `dist`），按以下顺序取第一个包含 `index.html` 的目录：
   1. 环境变量 `HOUNDCLASSTABLE_WEB_ROOT`；

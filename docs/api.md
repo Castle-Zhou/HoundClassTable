@@ -28,10 +28,27 @@ Connection: close
 
 `HEAD` 与 `GET` 路由相同，省略 body，但 `Content-Length` 仍为对应实体的长度。
 
+## GET /api/schedules
+
+返回本地课表库中的课表列表，供只读页面选择要查看的课表：
+
+```json
+[
+  { "id": "schedule.jsonc", "name": "2026 秋季学期课表", "semesterStart": "2026-09-01", "active": true },
+  { "id": "旧课表.jsonc", "name": "旧课表", "semesterStart": "2025-09-01", "active": false }
+]
+```
+
+- `200`，`Content-Type: application/json`。
+- `id` 为课表库中的文件名；`name` 取自课表 `meta.name`；`active` 标记宿主 App 当前加载的课表。
+- 课表尚未加载时返回 `503`。
+
 ## GET /api/schedule
 
-返回当前课表，等价于把 `schedule.jsonc` 解析后的对象按标准 JSON 编码：
+返回课表，等价于把课表文件解析后的对象按标准 JSON 编码：
 
+- 不带查询参数时返回宿主 App 当前课表，与旧行为一致。
+- 可选查询参数 `id`：返回课表库中该文件名对应的课表（只读）；`id` 为空返回 `400`，不存在返回 `404`。
 - 状态码 `200`，`Content-Type: application/json`。
 - 顶层字段与 [`format.md`](format.md) 一致：`formatVersion`、`meta`、`timeLayouts`、`dayLayouts`、`subjects`、`grid`。
 - 可选字段遵循 format.md 的省略语义：`dayLayouts` 为空时省略；规则与时间点中取默认值的可选字段（`weekParity`、`span`、`location`、`interruptsSpan`、科目的 `shortName` / `teacher` / `location`）省略。
@@ -92,6 +109,7 @@ Connection: close
 - `200`，`Content-Type: application/json`。
 - 判定语义（周次、当天时间表、覆盖解析、下一课不跨天等）完全遵循 [`format.md`](format.md) 的「当前课 / 下一课的判定语义」。
 - `current` / `currentBreak` / `next` 即使为 null 也显式输出；`current` / `next` 的 `location` 解析不到时为 null。
+- 可选查询参数 `id`：指定课表文件名；省略时使用当前课表。`id` 为空返回 `400`，不存在返回 `404`。
 - 可选查询参数 `at`：带时区的 ISO 8601 日期时间，如 `2026-11-25T14:45:00+08:00`。允许省略小数秒。
   - 省略时使用服务器当前本地时间（精确到分钟求值）。
   - 服务端使用 `at` 字符串自带的时区偏移换算墙钟时间，与调用方给出的时刻一致，不受宿主时区影响。
@@ -127,14 +145,14 @@ curl 'http://127.0.0.1:8787/api/now?at=2026-11-25T14:45:00%2B08:00'
 
 | 状态码 | 场景 |
 | --- | --- |
-| `400` | 请求行或 header 非法；请求头超过 64 KiB；`/api/now` 的 `at` 无法解析为带时区的 ISO 8601 |
-| `404` | 未知 `/api/*` 路径；静态文件不存在或路径非法 |
+| `400` | 请求行或 header 非法；请求头超过 64 KiB；`/api/now` 的 `at` 无法解析为带时区的 ISO 8601；`id` 为空 |
+| `404` | 未知 `/api/*` 路径；`/api/schedule` 或 `/api/now` 指定了不存在的课表 `id`；静态文件不存在或路径非法 |
 | `405` | 使用 `GET` / `HEAD` 以外的方法；响应带 `Allow: GET, HEAD` |
 | `500` | 读取静态文件失败；`/api/now` 求值失败 |
-| `503` | 课表尚未加载（`/api/schedule`、`/api/now`） |
+| `503` | 课表尚未加载（`/api/schedules`、`/api/schedule`、`/api/now`） |
 
 ## 与其他端的关系
 
-- `shared/web` 的只读页面优先请求 `/api/schedule`，失败时回退内置示例数据。
+- `shared/web` 的只读页面优先请求 `/api/schedules` 与 `/api/schedule`，支持通过下拉框只读切换本地课表，失败时回退内置示例数据。
 - 后续 Qt 桌面端的内嵌服务应提供相同的基础地址、路由、状态码与 JSON 形状；端口如无冲突保持 `8787`。
 - 服务不提供任何写接口；编辑始终在各端原生 UI 内完成。

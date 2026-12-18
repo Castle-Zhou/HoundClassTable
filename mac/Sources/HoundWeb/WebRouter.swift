@@ -18,8 +18,10 @@ public struct WebRouter {
         }
 
         switch request.path {
+        case "/api/schedules":
+            return respondSchedules()
         case "/api/schedule":
-            return respondSchedule()
+            return respondSchedule(query: request.query)
         case "/api/now":
             return respondNow(query: request.query)
         case "/api/health":
@@ -32,7 +34,23 @@ public struct WebRouter {
         }
     }
 
-    private func respondSchedule() -> HTTPResponse {
+    private func respondSchedules() -> HTTPResponse {
+        guard let data = dataSource.schedulesJSON() else {
+            return .serviceUnavailable("Schedules are not available")
+        }
+        return .json(data)
+    }
+
+    private func respondSchedule(query: [String: String]) -> HTTPResponse {
+        if let scheduleID = query["id"] {
+            guard !scheduleID.isEmpty else {
+                return .badRequest("Invalid 'id'")
+            }
+            guard let data = dataSource.scheduleJSON(scheduleID: scheduleID) else {
+                return .notFound()
+            }
+            return .json(data)
+        }
         guard let data = dataSource.scheduleJSON() else {
             return .serviceUnavailable("Schedule is not available")
         }
@@ -47,9 +65,16 @@ public struct WebRouter {
             }
             at = parsed
         }
+        let scheduleID = query["id"]
+        if let scheduleID, scheduleID.isEmpty {
+            return .badRequest("Invalid 'id'")
+        }
 
         do {
-            guard let data = try dataSource.nowJSON(at: at) else {
+            guard let data = try dataSource.nowJSON(at: at, scheduleID: scheduleID) else {
+                if scheduleID != nil {
+                    return .notFound()
+                }
                 return .serviceUnavailable("Schedule is not available")
             }
             return .json(data)

@@ -13,14 +13,66 @@ final class WebRouterTests: XCTestCase {
 
     @MainActor
     private func makeRouter(schedule: Data? = nil,
-                            now: Data? = nil) -> (WebRouter, MockWebDataSource) {
+                            now: Data? = nil,
+                            schedules: Data? = nil) -> (WebRouter, MockWebDataSource) {
         let source = MockWebDataSource(schedule: schedule, now: now)
+        source.schedules = schedules
         let router = WebRouter(dataSource: source,
                                staticFiles: StaticFileResolver(root: nil))
         return (router, source)
     }
 
-    // MARK: - /api/schedule
+    @MainActor
+    private func makeRouterWithDictionary(scheduleByID: [String: Data])
+        -> (WebRouter, MockWebDataSource) {
+        let source = MockWebDataSource()
+        source.scheduleByID = scheduleByID
+        let router = WebRouter(dataSource: source,
+                               staticFiles: StaticFileResolver(root: nil))
+        return (router, source)
+    }
+
+    // MARK: - /api/schedules /api/schedule
+
+    @MainActor
+    func testSchedulesReturnsDataSourceJSON() {
+        let listData = Data(#"[{"id":"schedule.jsonc","name":"主课表","active":true}]"#.utf8)
+        let (router, _) = makeRouter(schedule: scheduleData, schedules: listData)
+        let response = router.respond(to: request("GET", "/api/schedules"))
+
+        XCTAssertEqual(response.status, 200)
+        XCTAssertEqual(response.contentType, "application/json")
+        XCTAssertEqual(response.body, listData)
+    }
+
+    @MainActor
+    func testSchedulesUnavailableReturns503() {
+        let (router, _) = makeRouter(schedule: scheduleData)
+        let response = router.respond(to: request("GET", "/api/schedules"))
+
+        XCTAssertEqual(response.status, 503)
+    }
+
+    @MainActor
+    func testScheduleByIDReturnsSpecificSchedule() {
+        let other = Data(#"{"formatVersion":2,"meta":{"name":"另一份"}}"#.utf8)
+        let (router, source) = makeRouterWithDictionary(scheduleByID: ["old.jsonc": other])
+        let response = router.respond(
+            to: request("GET", "/api/schedule?id=old.jsonc")
+        )
+
+        XCTAssertEqual(response.status, 200)
+        XCTAssertEqual(response.body, other)
+        XCTAssertEqual(source.requestedScheduleIDs, ["old.jsonc"])
+    }
+
+    @MainActor
+    func testUnknownScheduleIDReturns404() {
+        let (router, _) = makeRouterWithDictionary(scheduleByID: ["old.jsonc": scheduleData])
+        let response = router.respond(to: request("GET", "/api/schedule?id=missing.jsonc"))
+
+        XCTAssertEqual(response.status, 404)
+    }
 
     @MainActor
     func testScheduleReturnsDataSourceJSON() {

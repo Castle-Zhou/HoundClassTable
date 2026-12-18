@@ -93,6 +93,15 @@ final class AppModel: ObservableObject {
     /// 当前课表默认的云端路径。
     var syncDefaultRemotePath: String { defaultRemotePath(forScheduleURL: fileURL) }
 
+    /// 给只读 Web 视图取指定课表；当前课表使用内存内容，其他课表读取磁盘文本。
+    func scheduleForViewing(id: String?) -> Schedule? {
+        guard let id else { return schedule }
+        if id == activeScheduleID { return schedule }
+        guard let entry = library.entry(id: id),
+              let text = try? String(contentsOf: entry.url, encoding: .utf8) else { return nil }
+        return try? parseSchedule(jsonc: text)
+    }
+
     /// 保存成功后调用；用于触发自动同步等副作用。
     var onDidSave: (() -> Void)?
     /// 切换或删除当前课表后调用；用于刷新同步配置。

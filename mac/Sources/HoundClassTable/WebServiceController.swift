@@ -61,13 +61,41 @@ final class WebServiceController: ObservableObject, WebDataSource {
 
     // MARK: - WebDataSource
 
+    private struct ScheduleSummary: Encodable {
+        let id: String
+        let name: String
+        let semesterStart: String?
+        let active: Bool
+    }
+
+    func schedulesJSON() -> Data? {
+        let activeID = model.activeScheduleID
+        let payload = model.scheduleEntries.map { entry in
+            ScheduleSummary(
+                id: entry.id,
+                name: entry.id == activeID ? (model.schedule?.meta.name ?? entry.name) : entry.name,
+                semesterStart: entry.semesterStart,
+                active: entry.id == activeID
+            )
+        }
+        return try? Self.encode(payload)
+    }
+
     func scheduleJSON() -> Data? {
-        guard let schedule = model.schedule else { return nil }
+        scheduleJSON(scheduleID: nil)
+    }
+
+    func scheduleJSON(scheduleID: String?) -> Data? {
+        guard let schedule = model.scheduleForViewing(id: scheduleID) else { return nil }
         return try? Self.encode(schedule)
     }
 
     func nowJSON(at: ScheduleInstant?) throws -> Data? {
-        guard let schedule = model.schedule else { return nil }
+        try nowJSON(at: at, scheduleID: nil)
+    }
+
+    func nowJSON(at: ScheduleInstant?, scheduleID: String?) throws -> Data? {
+        guard let schedule = model.scheduleForViewing(id: scheduleID) else { return nil }
         let instant = at ?? ScheduleInstant(date: Date(), timeZone: .current)
         return try Self.encode(currentAndNext(schedule: schedule, at: instant))
     }

@@ -76,6 +76,17 @@ body {
   border-color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
+.schedule-select {
+  margin-left: auto;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--fg);
+  background: var(--cell-bg);
+  border: 1px solid var(--cell-border);
+  border-radius: 6px;
+  padding: 0.25rem 0.5rem;
+}
+
 .grid {
   display: grid;
   gap: 4px;
