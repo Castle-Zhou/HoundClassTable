@@ -26,6 +26,7 @@ cp "$MAC/.build/release/HoundClassTable" "$APP/Contents/MacOS/"
 cp "$MAC/.build/release/houndctl" "$APP/Contents/MacOS/"
 cp -R "$MAC/.build/release/HoundClassTable_HoundClassTable.bundle" "$APP/Contents/Resources/"
 cp -R "$ROOT/shared/web/dist" "$APP/Contents/Resources/web"
+cp "$ROOT/shared/icon/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -40,6 +41,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>$APP_NAME</string>
     <key>CFBundleDisplayName</key>
     <string>HoundClassTable</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

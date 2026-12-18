@@ -13,7 +13,7 @@
 
 | 端 | 技术栈 | 已实现 | 待做 |
 | --- | --- | --- | --- |
-| macOS | SwiftUI / Swift Package Manager | 课表查看与编辑、菜单栏、周次导航、连堂渲染、`houndctl`、内嵌只读 Web 服务、WebDAV 同步、深浅色外观 | WidgetKit 小组件、App Group、App 图标、公证分发 |
+| macOS | SwiftUI / Swift Package Manager | 课表查看与编辑、菜单栏、周次导航、连堂渲染、`houndctl`、内嵌只读 Web 服务、WebDAV 同步、深浅色外观、App 图标 | WidgetKit 小组件、App Group、公证分发 |
 | Windows / Linux | Qt 6 / C++17 | 解析与周次计算 core、`houndctl now/sync`、WebDAV 同步、CTest | GUI 编辑器、Bar、`--kiosk` 大屏模式、内嵌 Web 服务、系统凭据存储 |
 | Android | Kotlin / Jetpack Compose | 课表查看与编辑、周次规则、多作息、横屏与阔折叠适配、WebDAV 同步 | Glance 小组件、快速排课、长期文件监听、课表导出 |
 | Web | Vite / TypeScript | 只读课表网格、当前课高亮、break 展示 | Qt 端内嵌服务对接 |

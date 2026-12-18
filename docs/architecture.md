@@ -158,7 +158,7 @@ Kotlin：
 
 [todo]：
 
-- [todo] mac/：WidgetKit 小组件、App Group 课表共享、App 图标。
+- [todo] mac/：WidgetKit 小组件、App Group 课表共享。
 - [todo] desktop/：GUI 编辑器、Bar、`--kiosk` 大屏模式、内嵌 Web 服务、GUI 同步设置与系统凭据存储；Linux X11/Wayland 置顶适配；长期文件监听。
 - [todo] android/：Glance 小组件、快速排课、长期文件监听、课表导出。
 - [todo] shared/web/：Qt 端内嵌服务对接（mac 端已可提供实时数据）。

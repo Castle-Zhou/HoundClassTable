@@ -21,6 +21,7 @@ mac/dist/HoundClassTable.app
    - `Contents/MacOS/houndctl`
    - `Contents/Resources/HoundClassTable_HoundClassTable.bundle`（示例课表等 SPM 资源）
    - `Contents/Resources/web`（Web UI 构建产物）
+   - `Contents/Resources/AppIcon.icns`（应用图标，源文件见 `shared/icon/icon.svg`）
    - `Contents/Info.plist`
 4. 使用 ad-hoc 签名并校验。
 
@@ -56,5 +57,4 @@ VERSION=0.2.0 BUNDLE_ID=com.example.houndclasstable mac/Scripts/package-app.sh
 
 ## 当前限制
 
-- 未提供 App 图标，Finder 中显示通用图标。
 - 未做公证；其他机器首次打开会被 Gatekeeper 拦截。
