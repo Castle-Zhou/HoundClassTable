@@ -32,6 +32,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -100,6 +101,8 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
     var showSchedules by remember { mutableStateOf(false) }
     var pendingScheduleAction by remember { mutableStateOf<PendingScheduleAction?>(null) }
     var pendingDeleteSchedule by remember { mutableStateOf<ScheduleLibraryEntry?>(null) }
+    var pendingRenameSchedule by remember { mutableStateOf<ScheduleLibraryEntry?>(null) }
+    var renameText by remember { mutableStateOf("") }
     var scheduleError by remember { mutableStateOf<String?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var confirmReload by remember { mutableStateOf(false) }
@@ -174,7 +177,8 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
         detailTarget != null || dayDetailKey != null ||
         showSubjects || showTimeLayouts || showSync || showSchedules ||
         pendingScheduleAction != null || pendingDeleteSchedule != null ||
-        scheduleError != null || confirmDiscard || confirmReload ||
+        pendingRenameSchedule != null || scheduleError != null ||
+        confirmDiscard || confirmReload ||
         exitDialog || pendingCellChange != null || discardPaneDialog ||
         state.pendingSaveConflict || state.syncConflict
     BackHandler(enabled = isEditing && !hasOverlay) {
@@ -561,10 +565,51 @@ fun TimetableScreen(viewModel: ScheduleViewModel) {
             activeId = state.activeScheduleId,
             onDismiss = { showSchedules = false },
             onSelect = ::requestScheduleSwitch,
+            onCreate = {
+                val error = viewModel.createBlankSchedule()
+                if (error != null) scheduleError = error
+            },
             onImport = ::requestScheduleImport,
+            onDuplicate = { entry ->
+                val error = viewModel.duplicateSchedule(entry.id)
+                if (error != null) scheduleError = error
+            },
+            onRename = { entry ->
+                pendingRenameSchedule = entry
+                renameText = entry.name
+            },
             onDelete = ::requestDeleteSchedule,
             textForExport = { entry -> viewModel.exportText(entry.id) },
+            isCloudConfigured = { entry -> viewModel.hasCloudSync(entry.id) },
             onError = { scheduleError = it },
+        )
+    }
+
+    pendingRenameSchedule?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { pendingRenameSchedule = null },
+            title = { Text("重命名课表") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = renameText,
+                        onValueChange = { renameText = it },
+                        label = { Text("课表名称") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val error = viewModel.renameSchedule(entry.id, renameText)
+                    pendingRenameSchedule = null
+                    if (error != null) scheduleError = error
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRenameSchedule = null }) { Text("取消") }
+            },
         )
     }
 

@@ -328,6 +328,99 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
         return runCatching { ScheduleFileStore(entry.path).readText() }.getOrNull()
     }
 
+    /** 新建一份空白课表：沿用当前课表的作息时间，不包含科目与课程。 */
+    fun createBlankSchedule(): String? {
+        val current = _state.value.schedule ?: return "课表尚未加载"
+        val name = uniqueDisplayName("新课表")
+        val blank = current.copy(
+            meta = current.meta.copy(name = name),
+            subjects = emptyMap(),
+            grid = emptyMap(),
+        )
+        return try {
+            library.importSchedule(scheduleFileName(name), serializeSchedule(blank))
+            refreshSchedules()
+            null
+        } catch (error: Exception) {
+            error.message ?: "新建课表失败"
+        }
+    }
+
+    /** 复制指定课表；当前课表使用内存内容，其他课表读取磁盘文本。 */
+    fun duplicateSchedule(id: String): String? {
+        val snapshot = _state.value
+        val source = if (id == snapshot.activeScheduleId) {
+            snapshot.schedule
+        } else {
+            val entry = snapshot.schedules.firstOrNull { it.id == id }
+            if (entry == null) {
+                return "找不到课表"
+            }
+            runCatching {
+                Schedule.parse(
+                    ScheduleFileStore(entry.path).readText() ?: error("无法读取课表文件")
+                )
+            }.getOrElse { return it.message ?: "无法读取课表文件" }
+        }
+        if (source == null) return "课表尚未加载"
+        val name = uniqueDisplayName("${source.meta.name} 副本")
+        val copy = source.copy(meta = source.meta.copy(name = name))
+        return try {
+            library.importSchedule(scheduleFileName(name), serializeSchedule(copy))
+            refreshSchedules()
+            null
+        } catch (error: Exception) {
+            error.message ?: "复制课表失败"
+        }
+    }
+
+    /** 修改课表显示名（meta.name），不改文件名；当前课表有未保存修改时拒绝。 */
+    fun renameSchedule(id: String, newName: String): String? {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return "课表名称不能为空"
+        val snapshot = _state.value
+        val entry = snapshot.schedules.firstOrNull { it.id == id } ?: return "找不到课表"
+        return try {
+            if (id == snapshot.activeScheduleId) {
+                if (snapshot.isDirty) return "有未保存的修改，请先保存或丢弃后再继续"
+                val current = snapshot.schedule ?: return "课表尚未加载"
+                val disk = scheduleStore.readText()
+                if (disk != loadedText) return "文件已被其他程序修改，请先重新加载"
+                val updated = current.copy(meta = current.meta.copy(name = trimmed))
+                val text = serializeSchedule(updated)
+                scheduleStore.save(text)
+                loadedText = text
+                _state.update { it.copy(schedule = updated) }
+                refreshNow()
+                refreshSchedules()
+                autoSyncAfterSave()
+            } else {
+                val parsed = Schedule.parse(
+                    ScheduleFileStore(entry.path).readText() ?: return "无法读取课表文件"
+                )
+                val updated = parsed.copy(meta = parsed.meta.copy(name = trimmed))
+                ScheduleFileStore(entry.path).save(serializeSchedule(updated))
+                refreshSchedules()
+            }
+            null
+        } catch (error: Exception) {
+            error.message ?: "重命名失败"
+        }
+    }
+
+    private fun uniqueDisplayName(base: String): String {
+        val existing = _state.value.schedules.map { it.name }.toSet()
+        if (base !in existing) return base
+        var index = 2
+        while ("$base $index" in existing) index += 1
+        return "$base $index"
+    }
+
+    private fun scheduleFileName(displayName: String): String {
+        val cleaned = displayName.replace(Regex("[/\\\\:*?\"<>|]"), "_").trim()
+        return "${cleaned.ifEmpty { "课表" }}.jsonc"
+    }
+
     private fun refreshNow() {
         val schedule = _state.value.schedule ?: return
         val nowTime = OffsetDateTime.now()

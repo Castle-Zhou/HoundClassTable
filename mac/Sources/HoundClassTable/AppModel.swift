@@ -38,15 +38,21 @@ enum AppModelError: LocalizedError {
     case scheduleNotLoaded
     case unsavedChanges
     case scheduleNotFound
+    case emptyScheduleName
+    case invalidScheduleFile
 
     var errorDescription: String? {
         switch self {
         case .scheduleNotLoaded:
             return "课表尚未加载，无法编辑"
         case .unsavedChanges:
-            return "有未保存的修改，请先保存或丢弃后再切换课表"
+            return "有未保存的修改，请先保存或丢弃后再继续"
         case .scheduleNotFound:
             return "找不到课表"
+        case .emptyScheduleName:
+            return "课表名称不能为空"
+        case .invalidScheduleFile:
+            return "无法读取课表文件"
         }
     }
 }
@@ -209,6 +215,101 @@ final class AppModel: ObservableObject {
             text.removeLast()
         }
         return text
+    }
+
+    /// 新建一份空白课表：沿用当前课表的作息时间，不包含科目与课程。
+    @discardableResult
+    func createBlankSchedule() throws -> ScheduleLibraryEntry {
+        guard let current = schedule else { throw AppModelError.scheduleNotLoaded }
+        let name = uniqueDisplayName(base: "新课表")
+        let blank = Schedule(
+            meta: Schedule.Meta(
+                name: name,
+                semesterStart: current.meta.semesterStart,
+                defaultTimeLayout: current.meta.defaultTimeLayout
+            ),
+            timeLayouts: current.timeLayouts,
+            dayLayouts: current.dayLayouts,
+            subjects: [:],
+            grid: [:]
+        )
+        let entry = try library.importSchedule(
+            sourceName: scheduleFileName(from: name),
+            text: serializeSchedule(blank)
+        )
+        refreshScheduleEntries()
+        return entry
+    }
+
+    /// 复制指定课表；当前课表使用内存内容，其他课表读取磁盘文本。
+    @discardableResult
+    func duplicateSchedule(id: String) throws -> ScheduleLibraryEntry {
+        let source: Schedule
+        if id == activeScheduleID, let current = schedule {
+            source = current
+        } else {
+            guard let entry = library.entry(id: id) else { throw AppModelError.scheduleNotFound }
+            guard let text = try? String(contentsOf: entry.url, encoding: .utf8),
+                  let parsed = try? parseSchedule(jsonc: text) else {
+                throw AppModelError.invalidScheduleFile
+            }
+            source = parsed
+        }
+        let name = uniqueDisplayName(base: "\(source.meta.name) 副本")
+        var copy = source
+        copy.meta.name = name
+        let entry = try library.importSchedule(
+            sourceName: scheduleFileName(from: name),
+            text: serializeSchedule(copy)
+        )
+        refreshScheduleEntries()
+        return entry
+    }
+
+    /// 修改课表显示名（meta.name），不改文件名；当前课表有未保存修改时拒绝。
+    func renameSchedule(id: String, to newName: String) throws {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw AppModelError.emptyScheduleName }
+        guard let entry = library.entry(id: id) else { throw AppModelError.scheduleNotFound }
+        if id == activeScheduleID {
+            guard !isDirty else { throw AppModelError.unsavedChanges }
+            guard let current = schedule else { throw AppModelError.scheduleNotLoaded }
+            guard let disk = try? fileStore.readCurrentText(), disk == loadedText else {
+                throw AppModelError.invalidScheduleFile
+            }
+            var updated = current
+            updated.meta.name = trimmed
+            let text = serializeSchedule(updated)
+            try fileStore.save(text: text)
+            schedule = updated
+            loadedText = text
+            refreshNow()
+            refreshScheduleEntries()
+            onDidSave?()
+        } else {
+            guard let text = try? String(contentsOf: entry.url, encoding: .utf8),
+                  var parsed = try? parseSchedule(jsonc: text) else {
+                throw AppModelError.invalidScheduleFile
+            }
+            parsed.meta.name = trimmed
+            try ScheduleFileStore(url: entry.url).save(text: serializeSchedule(parsed))
+            refreshScheduleEntries()
+        }
+    }
+
+    private func uniqueDisplayName(base: String) -> String {
+        let existing = Set(scheduleEntries.map(\.name))
+        if !existing.contains(base) { return base }
+        var index = 2
+        while existing.contains("\(base) \(index)") { index += 1 }
+        return "\(base) \(index)"
+    }
+
+    private func scheduleFileName(from displayName: String) -> String {
+        let invalid = CharacterSet(charactersIn: "/\\:*?\"<>|")
+        let cleaned = displayName.components(separatedBy: invalid).joined(separator: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (cleaned.isEmpty ? "课表" : cleaned) + ".jsonc"
     }
 
     /// 删除课表；可选择同时删除远端文件，至少保留一份课表。

@@ -51,9 +51,13 @@ fun ScheduleLibrarySheet(
     activeId: String,
     onDismiss: () -> Unit,
     onSelect: (ScheduleLibraryEntry) -> Unit,
+    onCreate: () -> Unit,
     onImport: (String, String) -> Unit,
+    onDuplicate: (ScheduleLibraryEntry) -> Unit,
+    onRename: (ScheduleLibraryEntry) -> Unit,
     onDelete: (ScheduleLibraryEntry) -> Unit,
     textForExport: (ScheduleLibraryEntry) -> String?,
+    isCloudConfigured: (ScheduleLibraryEntry) -> Boolean,
     onError: (String) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -120,6 +124,9 @@ fun ScheduleLibrarySheet(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
+                TextButton(onClick = onCreate) {
+                    Text("新建")
+                }
                 TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
                     Text("导入课表…")
                 }
@@ -162,26 +169,43 @@ fun ScheduleLibrarySheet(
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                             }
-                            Text(
+                            val parts = buildList {
                                 entry.semesterStart
                                     ?.takeIf { it.isNotBlank() }
-                                    ?.let { "学期起始 $it" }
-                                    ?: "课表",
+                                    ?.let { add("学期起始 $it") }
+                                add(if (isCloudConfigured(entry)) "已配置同步" else "未同步")
+                            }
+                            Text(
+                                parts.joinToString(" · "),
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         TextButton(
                             onClick = { exportEntry(entry) },
-                            modifier = Modifier.width(44.dp),
+                            modifier = Modifier.width(40.dp),
                             contentPadding = PaddingValues(0.dp),
                         ) {
                             Text("导出", fontSize = 11.sp)
                         }
+                        TextButton(
+                            onClick = { onDuplicate(entry) },
+                            modifier = Modifier.width(40.dp),
+                            contentPadding = PaddingValues(0.dp),
+                        ) {
+                            Text("复制", fontSize = 11.sp)
+                        }
+                        TextButton(
+                            onClick = { onRename(entry) },
+                            modifier = Modifier.width(54.dp),
+                            contentPadding = PaddingValues(0.dp),
+                        ) {
+                            Text("重命名", fontSize = 11.sp)
+                        }
                         if (entries.size > 1) {
                             TextButton(
                                 onClick = { onDelete(entry) },
-                                modifier = Modifier.width(44.dp),
+                                modifier = Modifier.width(40.dp),
                                 contentPadding = PaddingValues(0.dp),
                             ) {
                                 Text(

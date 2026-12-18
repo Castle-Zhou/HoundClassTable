@@ -10,6 +10,8 @@ struct ScheduleLibraryView: View {
 
     @State private var pendingAction: PendingAction?
     @State private var pendingDelete: ScheduleLibraryEntry?
+    @State private var renamingEntry: ScheduleLibraryEntry?
+    @State private var renameText = ""
     @State private var errorMessage: String?
 
     private enum PendingAction {
@@ -25,10 +27,22 @@ struct ScheduleLibraryView: View {
                     .font(.title3.bold())
                 Spacer()
                 Button {
+                    createBlankSchedule()
+                } label: {
+                    Label("新建", systemImage: "plus")
+                }
+                Button {
                     chooseImportFile()
                 } label: {
                     Label("导入课表…", systemImage: "square.and.arrow.down")
                 }
+            }
+            .alert("重命名课表", isPresented: renameAlertBinding) {
+                TextField("课表名称", text: $renameText)
+                Button("保存") { confirmRename() }
+                Button("取消", role: .cancel) { renamingEntry = nil }
+            } message: {
+                Text("修改显示名称，不改文件名。")
             }
             Text("选择要加载的课表。每份课表保存在本机，可独立配置 WebDAV 同步。")
                 .font(.caption)
@@ -113,6 +127,15 @@ struct ScheduleLibraryView: View {
         )
     }
 
+    private var renameAlertBinding: Binding<Bool> {
+        Binding(
+            get: { renamingEntry != nil },
+            set: { presented in
+                if !presented { renamingEntry = nil }
+            }
+        )
+    }
+
     private func row(_ entry: ScheduleLibraryEntry) -> some View {
         let active = entry.id == model.activeScheduleID
         return HStack(spacing: 6) {
@@ -140,6 +163,23 @@ struct ScheduleLibraryView: View {
             .buttonStyle(.plain)
 
             Button {
+                renamingEntry = entry
+                renameText = entry.name
+            } label: {
+                Image(systemName: "pencil")
+            }
+            .buttonStyle(.borderless)
+            .help("重命名课表")
+
+            Button {
+                duplicateSchedule(entry)
+            } label: {
+                Image(systemName: "doc.on.doc")
+            }
+            .buttonStyle(.borderless)
+            .help("复制课表")
+
+            Button {
                 exportSchedule(entry)
             } label: {
                 Image(systemName: "square.and.arrow.up")
@@ -160,10 +200,43 @@ struct ScheduleLibraryView: View {
     }
 
     private func subtitle(for entry: ScheduleLibraryEntry) -> String {
+        var parts: [String] = []
         if let start = entry.semesterStart, !start.isEmpty {
-            return "学期起始 \(start)"
+            parts.append("学期起始 \(start)")
         }
-        return "课表"
+        parts.append(model.hasCloudSync(id: entry.id) ? "已配置同步" : "未同步")
+        return parts.joined(separator: " · ")
+    }
+
+    private func createBlankSchedule() {
+        errorMessage = nil
+        do {
+            try model.createBlankSchedule()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func duplicateSchedule(_ entry: ScheduleLibraryEntry) {
+        errorMessage = nil
+        do {
+            try model.duplicateSchedule(id: entry.id)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func confirmRename() {
+        guard let entry = renamingEntry else { return }
+        let newName = renameText
+        do {
+            try model.renameSchedule(id: entry.id, to: newName)
+            renamingEntry = nil
+            errorMessage = nil
+        } catch {
+            renamingEntry = nil
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func requestSwitch(_ entry: ScheduleLibraryEntry) {
