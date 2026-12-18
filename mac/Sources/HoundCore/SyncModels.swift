@@ -34,6 +34,11 @@ public func planSync(localHash: String, remoteHash: String?, baselineHash: Strin
     }
 }
 
+/// 每份课表默认的远端路径：按课表文件名生成，避免多份课表指向同一个云端文件。
+public func defaultRemotePath(forScheduleURL scheduleURL: URL) -> String {
+    "/HoundClassTable/\(scheduleURL.lastPathComponent)"
+}
+
 /// 课表文本的 SHA-256（UTF-8 字节），用作同步基线。
 public func syncHash(_ text: String) -> String {
     SHA256.hash(data: Data(text.utf8))

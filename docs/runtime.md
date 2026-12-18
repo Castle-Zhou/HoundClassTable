@@ -6,10 +6,10 @@
 
 | 平台 | 默认路径 | 状态 |
 |---|---|---|
-| macOS | `~/Library/Application Support/HoundClassTable/schedule.jsonc` | 已实现 |
+| macOS | 课表库 `~/Library/Application Support/HoundClassTable/`，课表在 `schedules/*.jsonc` | 已实现 |
 | Windows | `%APPDATA%\HoundClassTable\schedule.jsonc` | 已实现 |
 | Linux | `$XDG_CONFIG_HOME/houndclasstable/schedule.jsonc`，未设置时为 `~/.config/houndclasstable/schedule.jsonc` | 已实现 |
-| Android | 应用私有目录 `files/schedule.jsonc` | 已实现 |
+| Android | 应用私有目录课表库，课表在 `files/schedules/*.jsonc` | 已实现 |
 | Web | 不持有文件，由宿主 App 的内嵌服务提供 | 不适用 |
 
 ## 路径解析顺序
@@ -18,21 +18,22 @@
 2. 环境变量 `HOUNDCLASSTABLE_FILE`
 3. 平台默认路径
 
-macOS App、`houndctl`、桌面端 `houndctl` 与 Android App 都实现 2、3 两条；CLI 显式参数优先。
+macOS 的 `houndctl` 省略显式路径时解析到课表库中当前选中的课表；桌面端 `houndctl` 沿用旧默认路径。
 
 ## 多课表
 
-macOS App 与 Android App 支持在本地保存并切换多份课表，所有课表地位相同：
+macOS App 与 Android App 使用统一的本地课表库，所有课表地位相同：
 
-- 默认课表位于默认路径 `schedule.jsonc`，与 CLI 兼容；通过界面导入的课表保存在同目录的 `schedules/<文件名>.jsonc`。导入前按 `format.md` 校验，重名时追加序号。
-- 当前选中的课表记录在同目录的 `active-schedule.txt`（相对库根目录的路径）；记录缺失或指向不存在的文件时使用列表第一份。删除当前课表后回退到剩余课表的第一份，至少保留一份课表。
+- 每份课表就是 `schedules/` 下的一个独立 `.jsonc` 文件；导入前按 `format.md` 校验，重名时追加序号。
+- 每份课表的同步配置放在 `sync/<课表文件名>`；默认远端路径为 `/HoundClassTable/<课表文件名>`，保存设置时会检查同一服务器上的远端路径是否已被其他课表占用。
+- 当前选中的课表记录在库根目录的 `active-schedule.txt`（只存文件名）；记录缺失或失效时使用列表第一份。删除当前课表后回退到剩余课表的第一份，至少保留一份课表。
 - 界面支持导入、切换、导出为 `.jsonc` 文件以及删除课表；删除已配置同步的课表时询问是否同时删除云端文件。
-- 每份课表有独立的 WebDAV 同步配置，均可同步到云端；同步配置随当前选中的课表切换。
+- 旧布局（根目录 `schedule.jsonc`、`sync.jsonc`，以及带 `schedules/` 前缀的选中记录）在应用启动时自动迁移到 `schedules/` 与 `sync/`。
 
 ## 首次启动
 
 - 父目录不存在时创建。
-- 文件不存在时写入示例课表：macOS App 使用 target 资源中的 `sample.schedule.jsonc`，Android App 复制 `assets/schedule.jsonc`；Desktop 数据层提供 `ensureExists`，占位 GUI 尚未调用。
+- 课表库为空时写入示例课表：macOS App 使用 target 资源中的 `sample.schedule.jsonc`，Android App 复制 `assets/schedule.jsonc`，保存为 `schedules/schedule.jsonc`；Desktop 数据层提供 `ensureExists`，占位 GUI 尚未调用。
 - 首次启动不引导用户选择文件，默认路径即工作路径。
 
 ## 加载与监听
@@ -65,19 +66,19 @@ macOS App 与 Android App 支持在本地保存并切换多份课表，所有课
 
 ## WebDAV 同步
 
-同步单元就是 `schedule.jsonc` 本身，不做字段级合并。各端使用相同的算法与配置字段，实现可以独立。
+同步单元就是当前课表文件本身，不做字段级合并。每份课表可以独立配置同步。各端使用相同的算法与配置字段，实现可以独立。
 
 ### 本地配置
 
-每份课表有独立的同步配置文件，不参与同步：默认 `schedule.jsonc` 使用同目录的 `sync.jsonc`（兼容旧配置），其他课表使用同目录 `sync/<课表文件名>.jsonc`：
+每份课表有独立的同步配置文件 `sync/<课表文件名>`，不参与同步：
 
 ```jsonc
 {
   // WebDAV 服务器根地址，可带路径前缀
   "server": "https://example.com/dav",
   "username": "user",
-  // 相对 server 的文件路径，允许包含多级目录
-  "remotePath": "/HoundClassTable/schedule.jsonc",
+  // 相对 server 的文件路径，允许包含多级目录；默认按课表文件名生成
+  "remotePath": "/HoundClassTable/我的课表.jsonc",
   // 保存成功后自动上传
   "autoSync": true,
   // 上次成功同步时的本地内容 SHA-256；缺失表示尚未建立基线
@@ -85,7 +86,7 @@ macOS App 与 Android App 支持在本地保存并切换多份课表，所有课
 }
 ```
 
-路径解析顺序与课表文件一致：显式参数 > 环境变量 `HOUNDCLASSTABLE_SYNC_FILE` > 课表文件同目录的 `sync.jsonc`。
+路径解析顺序：显式参数 > 环境变量 `HOUNDCLASSTABLE_SYNC_FILE` > 课表库的 `sync/<课表文件名>`（独立文件路径仍沿用同目录 `sync.jsonc`）。
 
 密码不写入配置文件：
 

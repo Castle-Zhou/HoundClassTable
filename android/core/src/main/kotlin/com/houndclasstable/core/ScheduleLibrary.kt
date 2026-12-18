@@ -6,7 +6,7 @@ import java.nio.file.Path
 
 /** 多课表库中的一个课表文件。 */
 data class ScheduleLibraryEntry(
-    /** 相对库根目录的路径：默认文件为文件名，其余为 `schedules/<文件名>`。 */
+    /** 课表文件名（在 `schedules/` 内唯一）。 */
     val id: String,
     val path: Path,
     /** 优先取 `meta.name`，解析失败时退回文件名。 */
@@ -15,40 +15,32 @@ data class ScheduleLibraryEntry(
 )
 
 /**
- * 本地多课表库：默认课表保持在原路径，其余课表放在同目录 `schedules/` 下。
- * 当前选中的课表 id 记录在 `active-schedule.txt`，缺失或失效时使用列表第一份。
+ * 本地多课表库：所有课表是 `schedules/` 下的独立 JSONC 文件，
+ * 每份课表的同步配置放在 `sync/<文件名>`，当前选中项记录在 `active-schedule.txt`。
  */
 class ScheduleLibrary(
-    val defaultPath: Path,
+    val root: Path,
 ) {
-    val root: Path = defaultPath.toAbsolutePath().parent ?: Path.of(".")
-    val libraryDirectory: Path = root.resolve("schedules")
+    val schedulesDirectory: Path = root.resolve("schedules")
     val syncDirectory: Path = root.resolve("sync")
     val activeFile: Path = root.resolve("active-schedule.txt")
-    val defaultId: String get() = defaultPath.fileName.toString()
 
-    /** 列出本地实际存在的课表：默认文件排第一，其余按文件名排序。 */
+    /** 列出 `schedules/` 下的全部课表，按文件名排序。 */
     fun entries(): List<ScheduleLibraryEntry> {
-        val result = mutableListOf<ScheduleLibraryEntry>()
-        if (Files.exists(defaultPath)) {
-            result += entry(defaultPath, defaultId, "课表")
-        }
         val files = runCatching {
-            val stream = Files.list(libraryDirectory)
+            val stream = Files.list(schedulesDirectory)
             try {
                 stream.filter { Files.isRegularFile(it) }.toList()
             } finally {
                 stream.close()
             }
         }.getOrDefault(emptyList())
+            .filter { path ->
+                val fileName = path.fileName.toString()
+                !fileName.startsWith(".") && fileName.endsWith(".jsonc", ignoreCase = true)
+            }
             .sortedBy { it.fileName.toString().lowercase() }
-        for (path in files) {
-            val fileName = path.fileName.toString()
-            if (fileName.startsWith(".")) continue
-            if (!fileName.endsWith(".jsonc", ignoreCase = true)) continue
-            result += entry(path, "schedules/$fileName", path.fileName.toString().removeSuffix(".jsonc"))
-        }
-        return result
+        return files.map { entry(it) }
     }
 
     fun entry(id: String): ScheduleLibraryEntry? = entries().firstOrNull { it.id == id }
@@ -56,13 +48,12 @@ class ScheduleLibrary(
     /** 当前应加载的课表；记录缺失或已失效时使用列表第一份。 */
     fun activeEntry(): ScheduleLibraryEntry {
         val all = entries()
-        if (all.isEmpty()) return entry(defaultPath, defaultId, "课表")
+        if (all.isEmpty()) return entry(schedulesDirectory.resolve("schedule.jsonc"))
         val raw = runCatching {
             if (Files.exists(activeFile)) Files.readString(activeFile, StandardCharsets.UTF_8) else null
         }.getOrNull()
         val id = raw?.trim().orEmpty()
-        if (id.isNotEmpty()) all.firstOrNull { it.id == id }?.let { return it }
-        return all.first()
+        return all.firstOrNull { it.id == id } ?: all.first()
     }
 
     fun setActive(id: String) {
@@ -103,16 +94,9 @@ class ScheduleLibrary(
         runCatching { Files.deleteIfExists(syncSettingsPath(schedulePath)) }
     }
 
-    /** 每份课表独立的同步配置路径；默认文件沿用旧的位置 `sync.jsonc`。 */
-    fun syncSettingsPath(schedulePath: Path): Path {
-        val normalized = schedulePath.toAbsolutePath().normalize()
-        val defaultNorm = defaultPath.toAbsolutePath().normalize()
-        if (normalized == defaultNorm) return root.resolve("sync.jsonc")
-        val fileName = normalized.fileName.toString()
-        val dot = fileName.lastIndexOf('.')
-        val stem = if (dot > 0) fileName.substring(0, dot) else fileName
-        return syncDirectory.resolve("$stem.jsonc")
-    }
+    /** 每份课表独立的同步配置路径：`sync/<课表文件名>`。 */
+    fun syncSettingsPath(schedulePath: Path): Path =
+        syncDirectory.resolve(schedulePath.fileName.toString())
 
     /** 把指定课表的文本导出到目标路径。 */
     fun exportSchedule(id: String, destination: Path) {
@@ -125,22 +109,98 @@ class ScheduleLibrary(
     /** 校验并导入一份课表文本；文件名取来源文件名，重名时追加序号。 */
     fun importSchedule(sourceName: String, text: String): ScheduleLibraryEntry {
         Schedule.parse(text)
-        Files.createDirectories(libraryDirectory)
+        Files.createDirectories(schedulesDirectory)
         val fileName = uniqueFileName(sourceName)
-        val path = libraryDirectory.resolve(fileName)
+        val path = schedulesDirectory.resolve(fileName)
         ScheduleFileStore(path).save(text)
-        return entry(path, "schedules/$fileName", path.fileName.toString().removeSuffix(".jsonc"))
+        return entry(path)
     }
 
-    private fun entry(path: Path, id: String, fallbackName: String): ScheduleLibraryEntry {
+    /**
+     * 把旧布局（根目录 `schedule.jsonc` + `sync.jsonc`，以及带 `schedules/` 前缀的选中记录）
+     * 迁移到统一布局；已迁移时无副作用。
+     */
+    fun migrateLegacyLayout() {
+        val legacySchedule = root.resolve("schedule.jsonc")
+        val legacySync = root.resolve("sync.jsonc")
+        val legacyActive = runCatching {
+            if (Files.exists(activeFile)) Files.readString(activeFile, StandardCharsets.UTF_8) else null
+        }.getOrNull()
+        val hasLegacySchedule = Files.exists(legacySchedule)
+        val hasLegacySync = Files.exists(legacySync)
+        if (!hasLegacySchedule && !hasLegacySync && legacyActive == null) return
+
+        Files.createDirectories(schedulesDirectory)
+        Files.createDirectories(syncDirectory)
+
+        var migratedName: String? = null
+        if (hasLegacySchedule) {
+            val text = Files.readString(legacySchedule, StandardCharsets.UTF_8)
+            val fileName = availableMigrationName("schedule.jsonc")
+            ScheduleFileStore(schedulesDirectory.resolve(fileName)).save(text)
+            Files.deleteIfExists(legacySchedule)
+            migratedName = fileName
+        }
+
+        if (hasLegacySync && migratedName != null) {
+            val target = syncDirectory.resolve(migratedName)
+            if (!Files.exists(target)) {
+                runCatching {
+                    Files.move(legacySync, target)
+                }.onFailure {
+                    ScheduleFileStore(target).save(Files.readString(legacySync, StandardCharsets.UTF_8))
+                    Files.deleteIfExists(legacySync)
+                }
+            } else {
+                Files.deleteIfExists(legacySync)
+            }
+        }
+
+        val trimmedActive = legacyActive?.trim()
+        var newActive: String? = null
+        if (!trimmedActive.isNullOrEmpty()) {
+            newActive = when {
+                trimmedActive == "schedule.jsonc" -> migratedName ?: trimmedActive
+                trimmedActive.startsWith("schedules/") -> trimmedActive.removePrefix("schedules/")
+                trimmedActive.startsWith("sync/") -> trimmedActive.removePrefix("sync/")
+                else -> trimmedActive
+            }
+        } else if (migratedName != null) {
+            newActive = migratedName
+        }
+        if (!newActive.isNullOrEmpty() && Files.exists(schedulesDirectory.resolve(newActive))) {
+            Files.writeString(activeFile, "$newActive\n", StandardCharsets.UTF_8)
+        }
+    }
+
+    private fun availableMigrationName(base: String): String {
+        val dot = base.lastIndexOf('.')
+        val stem = if (dot > 0) base.substring(0, dot) else base
+        var candidate = "$stem.jsonc"
+        var index = 2
+        while (Files.exists(schedulesDirectory.resolve(candidate)) ||
+            Files.exists(syncDirectory.resolve(candidate))) {
+            candidate = "$stem $index.jsonc"
+            index += 1
+        }
+        return candidate
+    }
+
+    private fun entry(path: Path): ScheduleLibraryEntry {
         val parsed = runCatching {
             if (Files.exists(path)) Schedule.parse(Files.readString(path, StandardCharsets.UTF_8)) else null
         }.getOrNull()
         val metaName = parsed?.meta?.name?.trim().orEmpty()
+        val fileName = path.fileName.toString()
+        val stem = if (fileName.endsWith(".jsonc", ignoreCase = true)) {
+            fileName.dropLast(6)
+        } else {
+            fileName
+        }
         return ScheduleLibraryEntry(
-            id = id,
+            id = fileName,
             path = path,
-            name = metaName.ifEmpty { fallbackName },
+            name = metaName.ifEmpty { stem },
             semesterStart = parsed?.meta?.semesterStart,
         )
     }
@@ -152,7 +212,7 @@ class ScheduleLibrary(
         if (stem.isEmpty()) stem = "导入课表"
         var candidate = "$stem.jsonc"
         var index = 2
-        while (Files.exists(libraryDirectory.resolve(candidate))) {
+        while (Files.exists(schedulesDirectory.resolve(candidate))) {
             candidate = "$stem $index.jsonc"
             index += 1
         }

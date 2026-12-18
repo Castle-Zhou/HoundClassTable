@@ -2,7 +2,7 @@ import Foundation
 import HoundCore
 import XCTest
 
-/// 多课表库：默认课表、导入、激活记录、同步配置路径与删除。
+/// 多课表库：统一 schedules 目录、激活记录、同步配置路径与旧布局迁移。
 final class ScheduleLibraryTests: XCTestCase {
 
     private var tempDir: URL!
@@ -39,22 +39,29 @@ final class ScheduleLibraryTests: XCTestCase {
         """
     }
 
-    func testEntriesListExistingSchedulesAndDefaultSelection() throws {
-        let primary = tempDir.appending(path: "schedule.jsonc")
-        try ScheduleFileStore(url: primary).save(text: scheduleText(name: "默认课表"))
-        let library = ScheduleLibrary(defaultURL: primary)
+    private func writeSchedule(_ library: ScheduleLibrary,
+                               fileName: String,
+                               text: String) throws {
+        try FileManager.default.createDirectory(at: library.schedulesDirectory,
+                                                withIntermediateDirectories: true)
+        try ScheduleFileStore(url: library.schedulesDirectory.appending(path: fileName)).save(text: text)
+    }
+
+    func testEntriesListSchedulesAndFirstIsFallbackActive() throws {
+        let library = ScheduleLibrary(root: tempDir)
+        try writeSchedule(library, fileName: "b.jsonc", text: scheduleText(name: "课表 B"))
+        try writeSchedule(library, fileName: "a.jsonc", text: scheduleText(name: "课表 A"))
 
         let entries = library.entries()
-        XCTAssertEqual(entries.count, 1)
-        XCTAssertEqual(entries[0].id, "schedule.jsonc")
-        XCTAssertEqual(entries[0].name, "默认课表")
-        XCTAssertEqual(library.activeEntry().id, "schedule.jsonc")
+        XCTAssertEqual(entries.map(\.id), ["a.jsonc", "b.jsonc"])
+        XCTAssertEqual(entries[0].name, "课表 A")
+        XCTAssertEqual(library.activeEntry().id, "a.jsonc")
     }
 
     func testImportCopiesScheduleAndActivationPersists() throws {
-        let primary = tempDir.appending(path: "schedule.jsonc")
-        try ScheduleFileStore(url: primary).save(text: scheduleText(name: "默认课表"))
-        let library = ScheduleLibrary(defaultURL: primary)
+        let library = ScheduleLibrary(root: tempDir)
+        try writeSchedule(library, fileName: "schedule.jsonc", text: scheduleText(name: "默认课表"))
+        try library.setActive(id: "schedule.jsonc")
 
         let imported = try library.importSchedule(
             sourceName: "别人的课表.jsonc",
@@ -62,44 +69,41 @@ final class ScheduleLibraryTests: XCTestCase {
         )
         try library.setActive(id: imported.id)
 
-        XCTAssertEqual(imported.id, "schedules/别人的课表.jsonc")
+        XCTAssertEqual(imported.id, "别人的课表.jsonc")
         XCTAssertEqual(imported.name, "别人的课表")
         XCTAssertEqual(imported.semesterStart, "2025-02-24")
         XCTAssertEqual(library.entries().count, 2)
         XCTAssertEqual(library.activeEntry().id, imported.id)
         XCTAssertEqual(try String(contentsOf: library.activeFileURL, encoding: .utf8),
-                       "schedules/别人的课表.jsonc\n")
+                       "别人的课表.jsonc\n")
 
         let duplicate = try library.importSchedule(sourceName: "别人的课表.jsonc",
                                                     text: scheduleText(name: "另一份"))
-        XCTAssertEqual(duplicate.id, "schedules/别人的课表 2.jsonc")
+        XCTAssertEqual(duplicate.id, "别人的课表 2.jsonc")
     }
 
     func testInvalidImportIsRejectedWithoutFile() throws {
-        let primary = tempDir.appending(path: "schedule.jsonc")
-        try ScheduleFileStore(url: primary).save(text: scheduleText(name: "默认课表"))
-        let library = ScheduleLibrary(defaultURL: primary)
+        let library = ScheduleLibrary(root: tempDir)
+        try writeSchedule(library, fileName: "schedule.jsonc", text: scheduleText(name: "默认课表"))
 
         XCTAssertThrowsError(try library.importSchedule(sourceName: "坏文件.jsonc",
                                                          text: "{ not valid json"))
         XCTAssertEqual(library.entries().count, 1)
         XCTAssertFalse(FileManager.default.fileExists(
-            atPath: library.libraryDirectory.appending(path: "坏文件.jsonc").path))
+            atPath: library.schedulesDirectory.appending(path: "坏文件.jsonc").path))
     }
 
     func testStaleActiveIDFallsBackToFirstEntry() throws {
-        let primary = tempDir.appending(path: "schedule.jsonc")
-        try ScheduleFileStore(url: primary).save(text: scheduleText(name: "默认课表"))
-        let library = ScheduleLibrary(defaultURL: primary)
-        try Data("schedules/missing.jsonc\n".utf8).write(to: library.activeFileURL)
+        let library = ScheduleLibrary(root: tempDir)
+        try writeSchedule(library, fileName: "schedule.jsonc", text: scheduleText(name: "默认课表"))
+        try Data("missing.jsonc\n".utf8).write(to: library.activeFileURL)
 
         XCTAssertEqual(library.activeEntry().id, "schedule.jsonc")
     }
 
     func testExportAndDeleteSchedule() throws {
-        let primary = tempDir.appending(path: "schedule.jsonc")
-        try ScheduleFileStore(url: primary).save(text: scheduleText(name: "默认课表"))
-        let library = ScheduleLibrary(defaultURL: primary)
+        let library = ScheduleLibrary(root: tempDir)
+        try writeSchedule(library, fileName: "schedule.jsonc", text: scheduleText(name: "默认课表"))
         let imported = try library.importSchedule(
             sourceName: "旧课表.jsonc",
             text: scheduleText(name: "旧课表")
@@ -119,16 +123,44 @@ final class ScheduleLibraryTests: XCTestCase {
         }
     }
 
-    func testSyncSettingsPathIsPerSchedule() throws {
-        let primary = tempDir.appending(path: "schedule.jsonc")
-        try ScheduleFileStore(url: primary).save(text: scheduleText(name: "默认课表"))
-        let library = ScheduleLibrary(defaultURL: primary)
-        let imported = try library.importSchedule(sourceName: "旧课表.jsonc",
-                                                   text: scheduleText(name: "旧课表"))
-
-        XCTAssertEqual(library.syncSettingsURL(for: primary),
-                       tempDir.appending(path: "sync.jsonc"))
-        XCTAssertEqual(library.syncSettingsURL(for: imported.url),
+    func testSyncSettingsPathIsPerScheduleFile() {
+        let library = ScheduleLibrary(root: tempDir)
+        let scheduleURL = library.schedulesDirectory.appending(path: "旧课表.jsonc")
+        XCTAssertEqual(library.syncSettingsURL(for: scheduleURL),
                        tempDir.appending(path: "sync/旧课表.jsonc"))
+        XCTAssertEqual(defaultRemotePath(forScheduleURL: scheduleURL),
+                       "/HoundClassTable/旧课表.jsonc")
+    }
+
+    func testLegacyLayoutMigrationPreservesFilesAndActiveSchedule() throws {
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: tempDir.appending(path: "schedules"),
+                                        withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: tempDir.appending(path: "sync"),
+                                        withIntermediateDirectories: true)
+        try Data(scheduleText(name: "主课表").utf8)
+            .write(to: tempDir.appending(path: "schedule.jsonc"))
+        try Data("""
+        {"server":"https://example.com","username":"u","remotePath":"/HoundClassTable/schedule.jsonc"}
+        """.utf8).write(to: tempDir.appending(path: "sync.jsonc"))
+        try Data(scheduleText(name: "旧课表").utf8)
+            .write(to: tempDir.appending(path: "schedules/旧课表.jsonc"))
+        try Data("schedules/旧课表.jsonc\n".utf8)
+            .write(to: tempDir.appending(path: "active-schedule.txt"))
+
+        let library = ScheduleLibrary(root: tempDir)
+        try library.migrateLegacyLayout()
+
+        XCTAssertFalse(fileManager.fileExists(atPath: tempDir.appending(path: "schedule.jsonc").path))
+        XCTAssertFalse(fileManager.fileExists(atPath: tempDir.appending(path: "sync.jsonc").path))
+        XCTAssertTrue(fileManager.fileExists(atPath: library.schedulesDirectory.appending(path: "schedule.jsonc").path))
+        XCTAssertTrue(fileManager.fileExists(atPath: library.syncDirectory.appending(path: "schedule.jsonc").path))
+        XCTAssertEqual(try String(contentsOf: library.activeFileURL, encoding: .utf8),
+                       "旧课表.jsonc\n")
+        XCTAssertEqual(library.activeEntry().id, "旧课表.jsonc")
+        XCTAssertEqual(Set(library.entries().map(\.id)), ["schedule.jsonc", "旧课表.jsonc"])
+
+        try library.migrateLegacyLayout()
+        XCTAssertEqual(library.entries().count, 2)
     }
 }

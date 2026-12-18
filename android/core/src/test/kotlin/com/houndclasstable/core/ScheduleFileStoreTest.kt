@@ -73,10 +73,11 @@ class ScheduleFileStoreTest {
     }
 
     @Test
-    fun `default paths stay next to the schedule file`() {
+    fun `default library paths use schedules and sync directories`() {
         val files = Files.createTempDirectory("hound-store-")
         val schedule = defaultSchedulePath(files)
-        assertEquals(files.resolve("schedule.jsonc"), schedule)
-        assertEquals(files.resolve("sync.jsonc"), defaultSyncSettingsPath(schedule))
+        assertEquals(files.resolve("schedules").resolve("schedule.jsonc"), schedule)
+        assertEquals(files.resolve("sync").resolve("schedule.jsonc"),
+            defaultSyncSettingsPath(schedule))
     }
 }

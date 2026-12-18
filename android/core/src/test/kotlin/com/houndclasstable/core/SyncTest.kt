@@ -67,6 +67,13 @@ class SyncTest {
     }
 
     @Test
+    fun `missing settings use schedule based default remote path`() {
+        val path = Files.createTempDirectory("hound-sync-").resolve("missing.jsonc")
+        val settings = SyncSettingsStore(path).load("/HoundClassTable/旧课表.jsonc")
+        assertEquals("/HoundClassTable/旧课表.jsonc", settings.remotePath)
+    }
+
+    @Test
     fun `settings round trip supports comments`() {
         val directory = Files.createTempDirectory("hound-sync-")
         val path = directory.resolve("sync.jsonc")

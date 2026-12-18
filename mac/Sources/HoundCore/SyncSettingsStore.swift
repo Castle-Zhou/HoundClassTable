@@ -1,9 +1,17 @@
 import Foundation
 import Security
 
-/// 同步配置的默认位置：课表文件同目录的 `sync.jsonc`。
+/// 同步配置的默认位置：统一课表库中为 `sync/<课表文件名>`；
+/// 其他独立课表路径沿用同目录 `sync.jsonc`。
 public func defaultSyncSettingsURL(scheduleURL: URL) -> URL {
-    scheduleURL.deletingLastPathComponent().appending(path: "sync.jsonc")
+    let url = scheduleURL.standardizedFileURL
+    let parent = url.deletingLastPathComponent()
+    if parent.lastPathComponent == "schedules" {
+        let root = parent.deletingLastPathComponent()
+        return root.appending(path: "sync", directoryHint: .isDirectory)
+            .appending(path: url.lastPathComponent)
+    }
+    return parent.appending(path: "sync.jsonc")
 }
 
 /// 解析同步配置路径。优先级：显式参数 > HOUNDCLASSTABLE_SYNC_FILE > 课表同目录。
@@ -27,9 +35,13 @@ public struct SyncSettingsStore: Sendable {
     }
 
     /// 文件不存在时返回默认配置；格式非法时抛错，避免静默覆盖用户配置。
-    public func load() throws -> SyncSettings {
+    public func load(defaultRemotePath: String? = nil) throws -> SyncSettings {
         guard FileManager.default.fileExists(atPath: url.path) else {
-            return SyncSettings()
+            var defaults = SyncSettings()
+            if let defaultRemotePath, !defaultRemotePath.isEmpty {
+                defaults.remotePath = defaultRemotePath
+            }
+            return defaults
         }
         let data = try Data(contentsOf: url)
         guard let text = String(data: data, encoding: .utf8) else {

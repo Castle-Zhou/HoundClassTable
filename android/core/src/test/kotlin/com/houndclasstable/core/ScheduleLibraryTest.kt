@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import java.nio.file.Path
 
 class ScheduleLibraryTest {
 
@@ -26,63 +27,61 @@ class ScheduleLibraryTest {
         }
     """.trimIndent()
 
+    private fun writeSchedule(library: ScheduleLibrary, fileName: String, text: String) {
+        Files.createDirectories(library.schedulesDirectory)
+        ScheduleFileStore(library.schedulesDirectory.resolve(fileName)).save(text)
+    }
+
     @Test
-    fun `default schedule is listed and selected by default`() {
-        val directory = Files.createTempDirectory("hound-library-")
-        val primary = defaultSchedulePath(directory)
-        ScheduleFileStore(primary).save(scheduleText("默认课表"))
-        val library = ScheduleLibrary(primary)
+    fun `entries list schedules and first is fallback active`() {
+        val library = ScheduleLibrary(Files.createTempDirectory("hound-library-"))
+        writeSchedule(library, "b.jsonc", scheduleText("课表 B"))
+        writeSchedule(library, "a.jsonc", scheduleText("课表 A"))
 
         val entries = library.entries()
 
-        assertEquals(1, entries.size)
-        assertEquals("schedule.jsonc", entries[0].id)
-        assertEquals("默认课表", entries[0].name)
-        assertEquals("schedule.jsonc", library.activeEntry().id)
+        assertEquals(listOf("a.jsonc", "b.jsonc"), entries.map { it.id })
+        assertEquals("课表 A", entries[0].name)
+        assertEquals("a.jsonc", library.activeEntry().id)
     }
 
     @Test
     fun `import copies schedule into schedules directory and activates it`() {
-        val directory = Files.createTempDirectory("hound-library-")
-        val primary = defaultSchedulePath(directory)
-        ScheduleFileStore(primary).save(scheduleText("默认课表"))
-        val library = ScheduleLibrary(primary)
+        val library = ScheduleLibrary(Files.createTempDirectory("hound-library-"))
+        writeSchedule(library, "schedule.jsonc", scheduleText("默认课表"))
+        library.setActive("schedule.jsonc")
 
         val imported = library.importSchedule("别人的课表.jsonc", scheduleText("别人的课表", "2025-02-24"))
         library.setActive(imported.id)
 
-        assertEquals("schedules/别人的课表.jsonc", imported.id)
+        assertEquals("别人的课表.jsonc", imported.id)
         assertEquals("别人的课表", imported.name)
         assertEquals("2025-02-24", imported.semesterStart)
         assertEquals(2, library.entries().size)
         assertEquals(imported.id, library.activeEntry().id)
-        assertEquals("schedules/别人的课表.jsonc\n", Files.readString(library.activeFile))
+        assertEquals("别人的课表.jsonc\n", Files.readString(library.activeFile))
 
         val duplicate = library.importSchedule("别人的课表.jsonc", scheduleText("另一份"))
-        assertEquals("schedules/别人的课表 2.jsonc", duplicate.id)
+        assertEquals("别人的课表 2.jsonc", duplicate.id)
     }
 
     @Test
     fun `invalid import is rejected without creating a file`() {
-        val directory = Files.createTempDirectory("hound-library-")
-        val primary = defaultSchedulePath(directory)
-        ScheduleFileStore(primary).save(scheduleText("默认课表"))
-        val library = ScheduleLibrary(primary)
+        val library = ScheduleLibrary(Files.createTempDirectory("hound-library-"))
+        writeSchedule(library, "schedule.jsonc", scheduleText("默认课表"))
 
         assertThrows(Exception::class.java) {
             library.importSchedule("坏文件.jsonc", "{ not valid json")
         }
         assertEquals(1, library.entries().size)
-        assertFalse(Files.exists(library.libraryDirectory.resolve("坏文件.jsonc")))
+        assertFalse(Files.exists(library.schedulesDirectory.resolve("坏文件.jsonc")))
     }
 
     @Test
     fun `stale active id falls back to first entry`() {
-        val directory = Files.createTempDirectory("hound-library-")
-        val primary = defaultSchedulePath(directory)
-        ScheduleFileStore(primary).save(scheduleText("默认课表"))
-        val library = ScheduleLibrary(primary)
-        Files.writeString(library.activeFile, "schedules/missing.jsonc\n")
+        val library = ScheduleLibrary(Files.createTempDirectory("hound-library-"))
+        writeSchedule(library, "schedule.jsonc", scheduleText("默认课表"))
+        Files.writeString(library.activeFile, "missing.jsonc\n")
 
         assertEquals("schedule.jsonc", library.activeEntry().id)
     }
@@ -90,9 +89,8 @@ class ScheduleLibraryTest {
     @Test
     fun `export and delete schedule`() {
         val directory = Files.createTempDirectory("hound-library-")
-        val primary = defaultSchedulePath(directory)
-        ScheduleFileStore(primary).save(scheduleText("默认课表"))
-        val library = ScheduleLibrary(primary)
+        val library = ScheduleLibrary(directory)
+        writeSchedule(library, "schedule.jsonc", scheduleText("默认课表"))
         val imported = library.importSchedule("旧课表.jsonc", scheduleText("旧课表"))
         library.setActive(imported.id)
 
@@ -109,14 +107,39 @@ class ScheduleLibraryTest {
     }
 
     @Test
-    fun `sync settings path is per schedule`() {
+    fun `sync settings path is per schedule file`() {
         val directory = Files.createTempDirectory("hound-library-")
-        val primary = defaultSchedulePath(directory)
-        ScheduleFileStore(primary).save(scheduleText("默认课表"))
-        val library = ScheduleLibrary(primary)
-        val imported = library.importSchedule("旧课表.jsonc", scheduleText("旧课表"))
+        val library = ScheduleLibrary(directory)
+        val schedulePath = library.schedulesDirectory.resolve("旧课表.jsonc")
 
-        assertEquals(directory.resolve("sync.jsonc"), library.syncSettingsPath(primary))
-        assertEquals(directory.resolve("sync/旧课表.jsonc"), library.syncSettingsPath(imported.path))
+        assertEquals(directory.resolve("sync").resolve("旧课表.jsonc"),
+            library.syncSettingsPath(schedulePath))
+        assertEquals("/HoundClassTable/旧课表.jsonc", defaultRemotePath(schedulePath))
+    }
+
+    @Test
+    fun `legacy layout migration preserves files and active schedule`() {
+        val root = Files.createTempDirectory("hound-library-")
+        Files.createDirectories(root.resolve("schedules"))
+        Files.createDirectories(root.resolve("sync"))
+        Files.writeString(root.resolve("schedule.jsonc"), scheduleText("主课表"))
+        Files.writeString(root.resolve("sync.jsonc"),
+            """{"server":"https://example.com","username":"u","remotePath":"/HoundClassTable/schedule.jsonc"}""")
+        Files.writeString(root.resolve("schedules/旧课表.jsonc"), scheduleText("旧课表"))
+        Files.writeString(root.resolve("active-schedule.txt"), "schedules/旧课表.jsonc\n")
+
+        val library = ScheduleLibrary(root)
+        library.migrateLegacyLayout()
+
+        assertFalse(Files.exists(root.resolve("schedule.jsonc")))
+        assertFalse(Files.exists(root.resolve("sync.jsonc")))
+        assertTrue(Files.exists(library.schedulesDirectory.resolve("schedule.jsonc")))
+        assertTrue(Files.exists(library.syncDirectory.resolve("schedule.jsonc")))
+        assertEquals("旧课表.jsonc\n", Files.readString(library.activeFile))
+        assertEquals("旧课表.jsonc", library.activeEntry().id)
+        assertEquals(setOf("schedule.jsonc", "旧课表.jsonc"), library.entries().map { it.id }.toSet())
+
+        library.migrateLegacyLayout()
+        assertEquals(2, library.entries().size)
     }
 }

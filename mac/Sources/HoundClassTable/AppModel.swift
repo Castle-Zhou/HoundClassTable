@@ -84,6 +84,8 @@ final class AppModel: ObservableObject {
     var libraryRootURL: URL { library.root }
     /// 当前课表独立的同步配置路径。
     var syncSettingsURL: URL { library.syncSettingsURL(for: fileURL) }
+    /// 当前课表默认的云端路径。
+    var syncDefaultRemotePath: String { defaultRemotePath(forScheduleURL: fileURL) }
 
     /// 保存成功后调用；用于触发自动同步等副作用。
     var onDidSave: (() -> Void)?
@@ -103,12 +105,15 @@ final class AppModel: ObservableObject {
     private var reloadAttempt = 0
 
     init() {
-        let defaultURL = resolveScheduleURL()
-        let library = ScheduleLibrary(defaultURL: defaultURL)
+        let library = ScheduleLibrary(root: defaultLibraryRootURL())
         self.library = library
+        try? library.migrateLegacyLayout()
         if library.entries().isEmpty {
-            let store = ScheduleFileStore(url: defaultURL)
-            try? store.save(text: Self.sampleScheduleText() ?? Self.fallbackSchedule)
+            let sampleURL = library.schedulesDirectory.appending(path: "schedule.jsonc")
+            try? ScheduleFileStore(url: sampleURL).save(
+                text: Self.sampleScheduleText() ?? Self.fallbackSchedule
+            )
+            try? library.setActive(id: "schedule.jsonc")
         }
         let active = library.activeEntry()
         fileURL = active.url
@@ -177,7 +182,33 @@ final class AppModel: ObservableObject {
     func hasCloudSync(id: String) -> Bool {
         guard let entry = library.entry(id: id) else { return false }
         let store = SyncSettingsStore(url: library.syncSettingsURL(for: entry.url))
-        return (try? store.load())?.isConfigured ?? false
+        let settings = try? store.load(defaultRemotePath: defaultRemotePath(forScheduleURL: entry.url))
+        return settings?.isConfigured ?? false
+    }
+
+    /// 查找其他课表中已经使用同一服务器与远端路径的课表名。
+    func conflictingScheduleName(server: String, remotePath: String, excluding id: String) -> String? {
+        let normalizedServer = normalizedServerValue(server)
+        let normalizedPath = remotePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        for entry in library.entries() where entry.id != id {
+            let store = SyncSettingsStore(url: library.syncSettingsURL(for: entry.url))
+            guard let settings = try? store.load(
+                defaultRemotePath: defaultRemotePath(forScheduleURL: entry.url)
+            ), settings.isConfigured else { continue }
+            if normalizedServerValue(settings.server) == normalizedServer,
+               settings.normalizedRemotePath == normalizedPath {
+                return entry.name
+            }
+        }
+        return nil
+    }
+
+    private func normalizedServerValue(_ value: String) -> String {
+        var text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.hasSuffix("/") {
+            text.removeLast()
+        }
+        return text
     }
 
     /// 删除课表；可选择同时删除远端文件，至少保留一份课表。

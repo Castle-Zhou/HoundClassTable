@@ -20,8 +20,8 @@ import com.houndclasstable.core.SyncSettings
 import com.houndclasstable.core.SyncSettingsStore
 import com.houndclasstable.core.TimeLayout
 import com.houndclasstable.core.currentAndNext
+import com.houndclasstable.core.defaultRemotePath
 import com.houndclasstable.core.defaultSchedulePath
-import com.houndclasstable.core.defaultSyncSettingsPath
 import com.houndclasstable.core.parseWeeks
 import com.houndclasstable.core.serializeSchedule
 import kotlinx.coroutines.Dispatchers
@@ -69,10 +69,9 @@ data class ScheduleUiState(
 class ScheduleViewModel(application: Application) : AndroidViewModel(application) {
 
     private val filesDir = application.filesDir.toPath()
-    private val library = ScheduleLibrary(defaultSchedulePath(filesDir))
-    private val defaultStore = ScheduleFileStore(defaultSchedulePath(filesDir))
-    private var scheduleStore = defaultStore
-    private var settingsStore = SyncSettingsStore(library.syncSettingsPath(defaultStore.path))
+    private val library = ScheduleLibrary(filesDir)
+    private var scheduleStore = ScheduleFileStore(library.schedulesDirectory.resolve("schedule.jsonc"))
+    private var settingsStore = SyncSettingsStore(library.syncSettingsPath(scheduleStore.path))
     private val secretStore = SecretStore(application)
 
     private val _state = MutableStateFlow(ScheduleUiState())
@@ -82,6 +81,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
     private var saveInFlight = false
 
     init {
+        runCatching { library.migrateLegacyLayout() }
         ensureSample()
         val active = library.activeEntry()
         scheduleStore = ScheduleFileStore(active.path)
@@ -112,7 +112,8 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             Regex("\"semesterStart\"\\s*:\\s*\"[^\"]*\""),
             "\"semesterStart\": \"$currentMonday\"",
         )
-        defaultStore.save(text)
+        ScheduleFileStore(library.schedulesDirectory.resolve("schedule.jsonc")).save(text)
+        runCatching { library.setActive("schedule.jsonc") }
     }
 
     /** 回到前台时调用；有未保存修改时不覆盖内存。 */
@@ -312,7 +313,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
     fun hasCloudSync(id: String): Boolean {
         val entry = _state.value.schedules.firstOrNull { it.id == id } ?: return false
         val settings = runCatching {
-            SyncSettingsStore(library.syncSettingsPath(entry.path)).load()
+            SyncSettingsStore(library.syncSettingsPath(entry.path)).load(defaultRemotePath(entry.path))
         }.getOrNull() ?: return false
         return settings.isConfigured
     }
@@ -500,14 +501,33 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
     // MARK: - 同步
 
     fun loadSyncSettings() {
-        val settings = runCatching { settingsStore.load() }.getOrDefault(SyncSettings())
+        val fallback = SyncSettings(remotePath = defaultRemotePath(scheduleStore.path))
+        val settings = runCatching {
+            settingsStore.load(defaultRemotePath(scheduleStore.path))
+        }.getOrDefault(fallback)
         val password = secretStore.password(settings.server, settings.username) ?: ""
         _state.update { it.copy(syncSettings = settings, syncPassword = password) }
     }
 
     fun saveSyncSettings(settings: SyncSettings, password: String): String? {
+        val normalizedServer = settings.server.trim().trimEnd('/')
+        val normalizedRemote = settings.remotePath.trim('/')
+        val activeId = _state.value.activeScheduleId
+        val conflict = library.entries().firstOrNull { entry ->
+            if (entry.id == activeId) return@firstOrNull false
+            val other = runCatching {
+                SyncSettingsStore(library.syncSettingsPath(entry.path))
+                    .load(defaultRemotePath(entry.path))
+            }.getOrNull() ?: return@firstOrNull false
+            other.isConfigured &&
+                other.server.trim().trimEnd('/') == normalizedServer &&
+                other.normalizedRemotePath == normalizedRemote
+        }
+        if (conflict != null) return "远端路径已被课表「${conflict.name}」使用"
         return try {
-            val disk = runCatching { settingsStore.load() }.getOrNull()
+            val disk = runCatching {
+                settingsStore.load(defaultRemotePath(scheduleStore.path))
+            }.getOrNull()
             val sameRemote = disk != null
                 && disk.server == settings.server
                 && disk.username == settings.username

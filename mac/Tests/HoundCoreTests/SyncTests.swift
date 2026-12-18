@@ -88,10 +88,21 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(try store.load(), loaded)
     }
 
+    func testMissingSettingsUseScheduleBasedDefaultRemotePath() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appending(path: "hound-sync-missing-\(UUID().uuidString).jsonc")
+        let settings = try SyncSettingsStore(url: url)
+            .load(defaultRemotePath: "/HoundClassTable/旧课表.jsonc")
+        XCTAssertEqual(settings.remotePath, "/HoundClassTable/旧课表.jsonc")
+    }
+
     func testSettingsPathResolution() {
         let scheduleURL = URL(fileURLWithPath: "/tmp/hound/schedule.jsonc")
         XCTAssertEqual(defaultSyncSettingsURL(scheduleURL: scheduleURL).path,
                        "/tmp/hound/sync.jsonc")
+        let librarySchedule = URL(fileURLWithPath: "/tmp/hound/schedules/旧课表.jsonc")
+        XCTAssertEqual(defaultSyncSettingsURL(scheduleURL: librarySchedule).path,
+                       "/tmp/hound/sync/旧课表.jsonc")
         XCTAssertEqual(resolveSyncSettingsURL(scheduleURL: scheduleURL,
                                               explicit: "/tmp/other.jsonc").path,
                        "/tmp/other.jsonc")

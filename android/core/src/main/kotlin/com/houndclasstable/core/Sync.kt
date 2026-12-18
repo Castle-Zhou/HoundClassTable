@@ -39,6 +39,10 @@ fun planSync(localHash: String, remoteHash: String?, baselineHash: String?): Syn
     }
 }
 
+/** 每份课表默认的远端路径：按课表文件名生成，避免多份课表指向同一个云端文件。 */
+fun defaultRemotePath(schedulePath: Path): String =
+    "/HoundClassTable/${schedulePath.fileName}"
+
 /** 课表文本的 SHA-256（UTF-8 字节），用作同步基线。 */
 fun syncHash(text: String): String {
     val digest = MessageDigest.getInstance("SHA-256")
@@ -75,8 +79,11 @@ class SyncSettingsStore(val path: Path) {
         encodeDefaults = true
     }
 
-    fun load(): SyncSettings {
-        if (!Files.exists(path)) return SyncSettings()
+    fun load(defaultRemotePath: String? = null): SyncSettings {
+        if (!Files.exists(path)) {
+            return if (defaultRemotePath.isNullOrEmpty()) SyncSettings()
+            else SyncSettings(remotePath = defaultRemotePath)
+        }
         return reader.decodeFromString(Files.readString(path, StandardCharsets.UTF_8))
     }
 

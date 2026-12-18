@@ -54,9 +54,17 @@ class ScheduleFileStore(val path: Path) {
     }
 }
 
-/** Android App 的默认课表路径：应用私有目录下的 schedule.jsonc。 */
-fun defaultSchedulePath(filesDirectory: Path): Path = filesDirectory.resolve("schedule.jsonc")
+/** Android App 的课表库默认课表路径：应用私有目录 `schedules/schedule.jsonc`。 */
+fun defaultSchedulePath(filesDirectory: Path): Path =
+    filesDirectory.resolve("schedules").resolve("schedule.jsonc")
 
-/** 默认同步配置路径：与课表文件同目录的 sync.jsonc。 */
-fun defaultSyncSettingsPath(schedulePath: Path): Path =
-    (schedulePath.parent ?: Path.of(".")).resolve("sync.jsonc")
+/** 默认同步配置路径：统一课表库中为 `sync/<课表文件名>`，其他路径沿用同目录 sync.jsonc。 */
+fun defaultSyncSettingsPath(schedulePath: Path): Path {
+    val parent = schedulePath.parent ?: Path.of(".")
+    val fileName = schedulePath.fileName.toString()
+    return if (parent.fileName?.toString() == "schedules") {
+        (parent.parent ?: parent).resolve("sync").resolve(fileName)
+    } else {
+        parent.resolve("sync.jsonc")
+    }
+}

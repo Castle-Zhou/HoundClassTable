@@ -2,7 +2,7 @@ import Foundation
 
 /// 多课表库中的一个课表文件。
 public struct ScheduleLibraryEntry: Identifiable, Equatable, Sendable {
-    /// 相对库根目录的路径：默认文件为文件名，其余为 `schedules/<文件名>`。
+    /// 课表文件名（在 `schedules/` 内唯一）。
     public let id: String
     public let url: URL
     /// 优先取 `meta.name`，解析失败时退回文件名。
@@ -30,52 +30,39 @@ public enum ScheduleLibraryError: Error, Equatable, LocalizedError {
     }
 }
 
-/// 本地多课表库：默认课表保持在原路径，其余课表放在同目录 `schedules/` 下。
-/// 当前选中的课表 id 记录在 `active-schedule.txt`，缺失或失效时使用列表第一份。
+/// 本地多课表库：所有课表是 `schedules/` 下的独立 JSONC 文件，
+/// 每份课表的同步配置放在 `sync/<文件名>`，当前选中项记录在 `active-schedule.txt`。
 public struct ScheduleLibrary: Sendable {
     public let root: URL
-    public let defaultURL: URL
-    public let libraryDirectory: URL
+    public let schedulesDirectory: URL
     public let syncDirectory: URL
     public let activeFileURL: URL
 
-    public init(defaultURL: URL) {
-        let resolved = defaultURL.standardizedFileURL
-        self.defaultURL = resolved
-        let root = resolved.deletingLastPathComponent()
-        self.root = root
-        libraryDirectory = root.appending(path: "schedules", directoryHint: .isDirectory)
-        syncDirectory = root.appending(path: "sync", directoryHint: .isDirectory)
-        activeFileURL = root.appending(path: "active-schedule.txt")
+    public init(root: URL) {
+        let resolved = root.standardizedFileURL
+        self.root = resolved
+        schedulesDirectory = resolved.appending(path: "schedules", directoryHint: .isDirectory)
+        syncDirectory = resolved.appending(path: "sync", directoryHint: .isDirectory)
+        activeFileURL = resolved.appending(path: "active-schedule.txt")
     }
 
-    public var defaultID: String {
-        defaultURL.lastPathComponent
-    }
-
-    /// 列出本地实际存在的课表：默认文件排第一，其余按文件名排序。
+    /// 列出 `schedules/` 下的全部课表，按文件名排序。
     public func entries() -> [ScheduleLibraryEntry] {
-        var result: [ScheduleLibraryEntry] = []
-        if FileManager.default.fileExists(atPath: defaultURL.path) {
-            result.append(entry(for: defaultURL,
-                                id: defaultID,
-                                fallbackName: "课表"))
-        }
         guard let files = try? FileManager.default.contentsOfDirectory(
-            at: libraryDirectory,
-            includingPropertiesForKeys: nil
+            at: schedulesDirectory,
+            includingPropertiesForKeys: [.isRegularFileKey]
         ) else {
-            return result
+            return []
         }
-        for url in files.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
-            guard url.pathExtension.lowercased() == "jsonc" else { continue }
-            let name = url.lastPathComponent
-            guard !name.hasPrefix(".") else { continue }
-            result.append(entry(for: url,
-                                id: "schedules/\(name)",
-                                fallbackName: url.deletingPathExtension().lastPathComponent))
-        }
-        return result
+        return files
+            .filter { url in
+                guard url.pathExtension.lowercased() == "jsonc",
+                      !url.lastPathComponent.hasPrefix(".") else { return false }
+                let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
+                return values?.isRegularFile ?? false
+            }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .map { entry(for: $0) }
     }
 
     public func entry(id: String) -> ScheduleLibraryEntry? {
@@ -86,16 +73,13 @@ public struct ScheduleLibrary: Sendable {
     public func activeEntry() -> ScheduleLibraryEntry {
         let all = entries()
         guard !all.isEmpty else {
-            return entry(for: defaultURL, id: defaultID, fallbackName: "课表")
+            return entry(for: schedulesDirectory.appending(path: "schedule.jsonc"))
         }
         guard let raw = try? String(contentsOf: activeFileURL, encoding: .utf8) else {
             return all[0]
         }
         let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !id.isEmpty, let matched = all.first(where: { $0.id == id }) else {
-            return all[0]
-        }
-        return matched
+        return all.first { $0.id == id } ?? all[0]
     }
 
     public func setActive(id: String) throws {
@@ -131,14 +115,9 @@ public struct ScheduleLibrary: Sendable {
         try? FileManager.default.removeItem(at: syncSettingsURL(for: scheduleURL))
     }
 
-    /// 每份课表独立的同步配置路径；默认文件沿用旧的位置 `sync.jsonc`。
+    /// 每份课表独立的同步配置路径：`sync/<课表文件名>`。
     public func syncSettingsURL(for scheduleURL: URL) -> URL {
-        let url = scheduleURL.standardizedFileURL
-        if url.path == defaultURL.path {
-            return root.appending(path: "sync.jsonc")
-        }
-        let stem = url.deletingPathExtension().lastPathComponent
-        return syncDirectory.appending(path: "\(stem).jsonc")
+        syncDirectory.appending(path: scheduleURL.lastPathComponent)
     }
 
     /// 把指定课表的文本导出到目标路径。
@@ -160,27 +139,96 @@ public struct ScheduleLibrary: Sendable {
         } catch {
             throw ScheduleLibraryError.invalidSchedule(error.localizedDescription)
         }
-        try FileManager.default.createDirectory(at: libraryDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: schedulesDirectory, withIntermediateDirectories: true)
         let fileName = uniqueFileName(for: sourceName)
-        let url = libraryDirectory.appending(path: fileName)
+        let url = schedulesDirectory.appending(path: fileName)
         try ScheduleFileStore(url: url).save(text: text)
-        return entry(for: url,
-                     id: "schedules/\(fileName)",
-                     fallbackName: url.deletingPathExtension().lastPathComponent)
+        return entry(for: url)
     }
 
-    private func entry(for url: URL,
-                       id: String,
-                       fallbackName: String) -> ScheduleLibraryEntry {
+    /// 把旧布局（根目录 `schedule.jsonc` + `sync.jsonc`，以及带 `schedules/` 前缀的选中记录）
+    /// 迁移到统一布局；已迁移时无副作用。
+    public func migrateLegacyLayout() throws {
+        let fileManager = FileManager.default
+        let legacySchedule = root.appending(path: "schedule.jsonc")
+        let legacySync = root.appending(path: "sync.jsonc")
+        let legacyActive = try? String(contentsOf: activeFileURL, encoding: .utf8)
+        let hasLegacySchedule = fileManager.fileExists(atPath: legacySchedule.path)
+        let hasLegacySync = fileManager.fileExists(atPath: legacySync.path)
+        if !hasLegacySchedule && !hasLegacySync && legacyActive == nil {
+            return
+        }
+
+        try fileManager.createDirectory(at: schedulesDirectory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: syncDirectory, withIntermediateDirectories: true)
+
+        var migratedName: String?
+        if hasLegacySchedule {
+            let fileData = try Data(contentsOf: legacySchedule)
+            guard String(data: fileData, encoding: .utf8) != nil else {
+                throw ScheduleLibraryError.invalidUTF8(url: legacySchedule)
+            }
+            let fileName = availableMigrationName(startingAt: "schedule.jsonc")
+            try ScheduleFileStore(url: schedulesDirectory.appending(path: fileName)).save(
+                text: String(decoding: fileData, as: UTF8.self)
+            )
+            try fileManager.removeItem(at: legacySchedule)
+            migratedName = fileName
+        }
+
+        if hasLegacySync, let migratedName {
+            let target = syncDirectory.appending(path: migratedName)
+            if !fileManager.fileExists(atPath: target.path) {
+                try fileManager.moveItem(at: legacySync, to: target)
+            } else {
+                try? fileManager.removeItem(at: legacySync)
+            }
+        }
+
+        let trimmedActive = legacyActive?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var newActive: String?
+        if let trimmedActive, !trimmedActive.isEmpty {
+            if trimmedActive == "schedule.jsonc" {
+                newActive = migratedName ?? trimmedActive
+            } else if trimmedActive.hasPrefix("schedules/") {
+                newActive = String(trimmedActive.dropFirst("schedules/".count))
+            } else if trimmedActive.hasPrefix("sync/") {
+                newActive = String(trimmedActive.dropFirst("sync/".count))
+            } else {
+                newActive = trimmedActive
+            }
+        } else if let migratedName {
+            newActive = migratedName
+        }
+        if let newActive, !newActive.isEmpty,
+           fileManager.fileExists(atPath: schedulesDirectory.appending(path: newActive).path) {
+            try Data((newActive + "\n").utf8).write(to: activeFileURL, options: .atomic)
+        }
+    }
+
+    private func availableMigrationName(startingAt base: String) -> String {
+        let stem = URL(fileURLWithPath: base).deletingPathExtension().lastPathComponent
+        var candidate = "\(stem).jsonc"
+        var index = 2
+        while FileManager.default.fileExists(atPath: schedulesDirectory.appending(path: candidate).path)
+                || FileManager.default.fileExists(atPath: syncDirectory.appending(path: candidate).path) {
+            candidate = "\(stem) \(index).jsonc"
+            index += 1
+        }
+        return candidate
+    }
+
+    private func entry(for url: URL) -> ScheduleLibraryEntry {
         let parsed: Schedule? = {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
             return try? parseSchedule(jsonc: text)
         }()
         let metaName = parsed?.meta.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let fallback = url.deletingPathExtension().lastPathComponent
         return ScheduleLibraryEntry(
-            id: id,
+            id: url.lastPathComponent,
             url: url,
-            name: metaName.isEmpty ? fallbackName : metaName,
+            name: metaName.isEmpty ? fallback : metaName,
             semesterStart: parsed?.meta.semesterStart
         )
     }
@@ -192,7 +240,7 @@ public struct ScheduleLibrary: Sendable {
         if stem.isEmpty { stem = "导入课表" }
         var candidate = "\(stem).jsonc"
         var index = 2
-        while FileManager.default.fileExists(atPath: libraryDirectory.appending(path: candidate).path) {
+        while FileManager.default.fileExists(atPath: schedulesDirectory.appending(path: candidate).path) {
             candidate = "\(stem) \(index).jsonc"
             index += 1
         }

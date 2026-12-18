@@ -30,7 +30,8 @@ final class SyncController: ObservableObject {
         self.model = model
         passwordStore = KeychainPasswordStore()
         let store = SyncSettingsStore(url: model.syncSettingsURL)
-        settings = (try? store.load()) ?? SyncSettings()
+        settings = (try? store.load(defaultRemotePath: model.syncDefaultRemotePath))
+            ?? SyncSettings(remotePath: model.syncDefaultRemotePath)
         password = (try? passwordStore.password(server: settings.server,
                                                 username: settings.username)) ?? ""
         scheduleName = model.schedule?.meta.name ?? ""
@@ -40,7 +41,7 @@ final class SyncController: ObservableObject {
     func reloadSettings() {
         guard let model, let settingsStore else { return }
         do {
-            settings = try settingsStore.load()
+            settings = try settingsStore.load(defaultRemotePath: model.syncDefaultRemotePath)
             password = try passwordStore.password(server: settings.server,
                                                   username: settings.username) ?? ""
             scheduleName = model.schedule?.meta.name ?? ""
@@ -75,9 +76,18 @@ final class SyncController: ObservableObject {
             errorText = "课表尚未加载"
             return false
         }
+        if let model,
+           let conflict = model.conflictingScheduleName(
+               server: server,
+               remotePath: remotePath,
+               excluding: model.activeScheduleID
+           ) {
+            errorText = "远端路径已被课表「\(conflict)」使用"
+            return false
+        }
         do {
             // 配置未变时保留磁盘上的同步基线；服务器或远端路径变化后旧基线失效。
-            let disk = try settingsStore.load()
+            let disk = try settingsStore.load(defaultRemotePath: model?.syncDefaultRemotePath)
             if disk.server != server || disk.username != username || disk.remotePath != remotePath {
                 settings.lastSyncedHash = nil
             } else if settings.lastSyncedHash == nil {

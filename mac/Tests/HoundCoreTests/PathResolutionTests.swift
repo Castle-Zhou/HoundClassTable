@@ -25,8 +25,11 @@ final class PathResolutionTests: XCTestCase {
 
     func testDefaultPathIsApplicationSupport() {
         unsetenv(envKey)
+        let root = defaultLibraryRootURL().path
+        XCTAssertTrue(root.hasSuffix("Library/Application Support/HoundClassTable"),
+                      "实际根目录: \(root)")
         let path = resolveScheduleURL().path
-        XCTAssertTrue(path.hasSuffix("Library/Application Support/HoundClassTable/schedule.jsonc"),
+        XCTAssertTrue(path == root + "/schedule.jsonc" || path.hasPrefix(root + "/schedules/"),
                       "实际路径: \(path)")
     }
 }
